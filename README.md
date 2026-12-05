@@ -1,0 +1,89 @@
+# Vysion
+
+**A portable compiled programming language.**
+
+Vysion is a programming language designed with one central idea: **extreme portability without sacrificing native execution.**
+
+The project aims to separate source compilation from platform-specific binary generation, using an intermediate bytecode representation.
+
+## Vision
+
+Traditional compiled languages often tie their compilation process directly to the target operating system and architecture.
+
+Vysion aims to take a different approach:
+
+```text
+Source Code
+     |
+     v
+Vysion Compiler
+     |
+     v
+Portable Bytecode
+     |
+     v
+Target Operating System
+     |
+     v
+Native Build
+     |
+     v
+Executable (.exe, ELF, etc.)
+```
+
+The idea is that source code should only need to be compiled once into portable bytecode. The target platform can then transform that bytecode into its own native executable.
+
+The long-term goal is to make software distribution and cross-platform development simpler, without requiring developers to maintain completely separate implementations for different operating systems.
+
+## Language Design
+
+Vysion combines features from several programming paradigms, with an emphasis on static typing, object-oriented programming, and low-level control.
+
+Some of its planned language features include:
+
+- Signed and unsigned primitive types.
+- Classes, inheritance, interfaces, and partial classes.
+- Generics and compile-time type inference.
+- References, arrays, tuples, and unions.
+- Operator overloading and custom type conversions.
+- Compile-time execution and conditional compilation.
+- Asynchronous functions, promises, and synchronization.
+- Explicit memory-related semantics through modifiers such as `const`, `volatile`, `mut`, and `root`.
+- Dynamic module loading through `require`.
+
+The language is designed to provide high-level abstractions while retaining control over how data and operations are represented.
+
+## Example
+
+A simple Vysion program:
+
+```java
+public class Main
+{
+    public static main(char[][] argv)
+    {
+        console.outln("Hello World");
+    }
+}
+```
+
+## Future Goals
+
+Vysion is being developed with a broader ecosystem in mind.
+
+The long-term vision includes:
+
+- **Portable Bytecode:** a common intermediate representation across supported platforms.
+- **Native Compilation:** generating platform-specific executables directly from bytecode.
+- **Cross-Platform Development:** reducing platform-specific code and build requirements.
+- **Dynamic Modules:** supporting reusable compiled modules that integrate with native platform libraries.
+- **Runtime and Standard Library:** providing a consistent programming environment across operating systems.
+- **Compiler Independence:** eventually allowing the bytecode toolchain to evolve independently from the source compiler.
+
+## Project Status
+
+Vysion is currently in early development.
+
+The compiler infrastructure, lexer, parser, and language design are under construction. Language features and implementation details may change as the project evolves.
+
+**The ultimate goal is simple: write once, compile to portable bytecode, and build natively for the target platform.**
