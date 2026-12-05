@@ -25,7 +25,7 @@ Description:
 namespace vysionc
 {
     using Tokens = std::vector<Token_out>;
-    long long int __cursor = 0;
+
     struct ParserDecls
     {
 

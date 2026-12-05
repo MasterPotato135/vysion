@@ -1,4 +1,5 @@
 #include <parser/decls.hpp>
+#include <parser/statement.hpp>
 
 /*
         VarDecl
@@ -26,155 +27,94 @@
          ClassBody e InterfaceBody
 */
 
-// Convencao (frontend, sem AST):
-//  cursor -> indice do primeiro token da construcao
-//  endptr -> indice do ultimo token reconhecido (inclusivo)
-//  retorno false -> nao reconheceu; endptr nao e alterado
-
 namespace vysionc
 {
     bool ParserDecls::VarDecl(const Tokens& T, int cursor, int& endptr)
     {
         //[TYPE] [ID] [=] [EXPR] [;]
         //^
-        int type_end = -1;
-        if(!ParserDecls::ValidTypeFront(T, cursor, type_end))
-        {
-            return false;
-        }
-
-        //[ID]
-        //     ^
-        bool sucess = false;
         int name_end = -1;
-        ParserDecls::GetNamespaceFront(T, type_end + 1, name_end, sucess);
-        if(!sucess)
+        if(!ParserStatement::ParseTypedName(*this, T, cursor, name_end))
         {
             return false;
         }
 
-        //[=]
-        //      ^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-        if(!Is(name_end + 1, LexerIds::OP_ASSIGN))
+        //[=] [EXPR] [;]
+        //    ^
+        if(!ParserStatement::Is(T, name_end + 1, LexerIds::OP_ASSIGN))
         {
             return false;
         }
 
-        //[EXPR] [;]
-        //          ^
-        int expr_end = -1;
-        if(!ParserDecls::Expression(T, name_end + 2, expr_end))
-        {
-            return false;
-        }
-        if(!Is(expr_end + 1, LexerIds::SEMICOLON))
-        {
-            return false;
-        }
-
-        endptr = expr_end + 1;
-        return true;
+        return ParserStatement::ParseExprStatement(*this, T, name_end + 2, endptr);
     }
 
     bool ParserDecls::FuncDecl(const Tokens& T, int cursor, int& endptr)
     {
-        //[MODIFIERS] [TYPE] [NAME] ([ARGS]) [BLOCK]
-        //static void int& func(int a) { }
+        //[MODIFIERS] [TYPE] [NAME] ([ARGS]) [BLOCK | ;]
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
         int pos = cursor;
-        while(Is(pos, LexerIds::STATIC) || Is(pos, LexerIds::INLINE) || Is(pos, LexerIds::VIRTUAL) ||
-              Is(pos, LexerIds::OVERRIDE) || Is(pos, LexerIds::FINAL) || Is(pos, LexerIds::ASYNC) ||
-              Is(pos, LexerIds::SYNC))
+        while(ParserStatement::Is(T, pos, LexerIds::STATIC) || ParserStatement::Is(T, pos, LexerIds::INLINE) ||
+              ParserStatement::Is(T, pos, LexerIds::VIRTUAL) || ParserStatement::Is(T, pos, LexerIds::OVERRIDE) ||
+              ParserStatement::Is(T, pos, LexerIds::FINAL) || ParserStatement::Is(T, pos, LexerIds::ASYNC) ||
+              ParserStatement::Is(T, pos, LexerIds::SYNC))
         {
             pos++;
         }
 
-        //[TYPE]
-        int type_end = -1;
-        if(!ParserDecls::ValidTypeFront(T, pos, type_end))
-        {
-            return false;
-        }
-
-        //[NAME]
-        bool sucess = false;
         int name_end = -1;
-        ParserDecls::GetNamespaceFront(T, type_end + 1, name_end, sucess);
-        if(!sucess)
+        if(!ParserStatement::ParseTypedName(*this, T, pos, name_end))
         {
             return false;
         }
 
-        //([ARGS])
         int args_end = -1;
-        if(!ParserDecls::TupleDecl(T, name_end + 1, args_end))
+        if(!ParserDecls::FunctionArgs(T, name_end + 1, args_end))
         {
             return false;
         }
 
-        //prototipo: void f();
-        if(Is(args_end + 1, LexerIds::SEMICOLON))
-        {
-            endptr = args_end + 1;
-            return true;
-        }
-
-        //{ BLOCK }
-        return ParserDecls::Block(T, args_end + 1, endptr);
+        return ParserDecls::FunctionBody(T, args_end + 1, endptr);
     }
 
     bool ParserDecls::ClassDecl(const Tokens &T, int cursor, int &endptr)
     {
-        //[ACCESS] [SEALED|PARTIAL|UNIQUE] class Name [: Base] { BODY }
-        //                                 ^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
+        //[ACCESS] [SEALED | PARTIAL | UNIQUE] class Name [: Base] { BODY }
+        //^
         int pos = cursor;
-        if(Is(pos, LexerIds::PUBLIC) || Is(pos, LexerIds::PRIVATE) || Is(pos, LexerIds::PROTECTED))
+        if(ParserStatement::IsAccess(T, pos))
         {
             pos++;
         }
-        while(Is(pos, LexerIds::SEALED) || Is(pos, LexerIds::PARTIAL) || Is(pos, LexerIds::UNIQUE))
+        while(ParserStatement::Is(T, pos, LexerIds::SEALED) || ParserStatement::Is(T, pos, LexerIds::PARTIAL) ||
+              ParserStatement::Is(T, pos, LexerIds::UNIQUE))
         {
             pos++;
         }
 
-        if(!Is(pos, LexerIds::CLASS))
+        if(!ParserStatement::Is(T, pos, LexerIds::CLASS) || !ParserStatement::Is(T, pos + 1, LexerIds::UNKNOWN))
         {
             return false;
         }
-        if(!Is(pos + 1, LexerIds::UNKNOWN))
+
+        int base_end = -1;
+        if(!ParserStatement::ParseBaseList(*this, T, pos + 2, base_end))
         {
             return false;
         }
-        pos += 2;
 
-        //[: Base]
-        if(Is(pos, LexerIds::COLON))
-        {
-            int inheritance_end = -1;
-            if(!ParserDecls::InheritanceDecl(T, pos, inheritance_end))
-            {
-                return false;
-            }
-            pos = inheritance_end + 1;
-        }
-
-        //{ BODY }
-        if(!Is(pos, LexerIds::LEFT_BRACE))
+        int body_start = base_end + 1;
+        if(!ParserStatement::Is(T, body_start, LexerIds::LEFT_BRACE))
         {
             return false;
         }
 
         int body_end = -1;
-        if(!ParserDecls::ClassBody(T, pos + 1, body_end))
+        if(!ParserDecls::ClassBody(T, body_start + 1, body_end))
         {
             return false;
         }
-        if(!Is(body_end, LexerIds::RIGHT_BRACE))
+        if(!ParserStatement::Is(T, body_end, LexerIds::RIGHT_BRACE))
         {
             return false;
         }
@@ -187,39 +127,29 @@ namespace vysionc
     {
         //interface Name [: Base] { BODY }
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        if(!Is(cursor, LexerIds::INTERFACE))
-        {
-            return false;
-        }
-        if(!Is(cursor + 1, LexerIds::UNKNOWN))
+        if(!ParserStatement::Is(T, cursor, LexerIds::INTERFACE) || !ParserStatement::Is(T, cursor + 1, LexerIds::UNKNOWN))
         {
             return false;
         }
 
-        int pos = cursor + 2;
-        if(Is(pos, LexerIds::COLON))
+        int base_end = -1;
+        if(!ParserStatement::ParseBaseList(*this, T, cursor + 2, base_end))
         {
-            int inheritance_end = -1;
-            if(!ParserDecls::InheritanceDecl(T, pos, inheritance_end))
-            {
-                return false;
-            }
-            pos = inheritance_end + 1;
+            return false;
         }
 
-        if(!Is(pos, LexerIds::LEFT_BRACE))
+        int body_start = base_end + 1;
+        if(!ParserStatement::Is(T, body_start, LexerIds::LEFT_BRACE))
         {
             return false;
         }
 
         int body_end = -1;
-        if(!ParserDecls::InterfaceBody(T, pos + 1, body_end))
+        if(!ParserDecls::InterfaceBody(T, body_start + 1, body_end))
         {
             return false;
         }
-        if(!Is(body_end, LexerIds::RIGHT_BRACE))
+        if(!ParserStatement::Is(T, body_end, LexerIds::RIGHT_BRACE))
         {
             return false;
         }
@@ -232,21 +162,13 @@ namespace vysionc
     {
         //enum Name [: Type] { A, B = EXPR, C }
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        if(!Is(cursor, LexerIds::ENUM))
-        {
-            return false;
-        }
-        if(!Is(cursor + 1, LexerIds::UNKNOWN))
+        if(!ParserStatement::Is(T, cursor, LexerIds::ENUM) || !ParserStatement::Is(T, cursor + 1, LexerIds::UNKNOWN))
         {
             return false;
         }
 
         int pos = cursor + 2;
-
-        //[: Type]
-        if(Is(pos, LexerIds::COLON))
+        if(ParserStatement::Is(T, pos, LexerIds::COLON))
         {
             int base_end = -1;
             if(!ParserDecls::ValidTypeFront(T, pos + 1, base_end))
@@ -256,42 +178,38 @@ namespace vysionc
             pos = base_end + 1;
         }
 
-        if(!Is(pos, LexerIds::LEFT_BRACE))
+        if(!ParserStatement::Is(T, pos, LexerIds::LEFT_BRACE))
         {
             return false;
         }
         pos++;
 
-        //ITEM [= EXPR] [,] ...
-        while(pos < (int)T.size() && !Is(pos, LexerIds::RIGHT_BRACE))
+        while(pos < (int)T.size() && !ParserStatement::Is(T, pos, LexerIds::RIGHT_BRACE))
         {
-            if(!Is(pos, LexerIds::UNKNOWN))
+            if(!ParserStatement::Is(T, pos, LexerIds::UNKNOWN))
             {
                 return false;
             }
             pos++;
 
-            if(Is(pos, LexerIds::OP_ASSIGN))
+            int init_end = -1;
+            if(!ParserStatement::ParseInitializer(*this, T, pos, init_end))
             {
-                int expr_end = -1;
-                if(!ParserDecls::Expression(T, pos + 1, expr_end))
-                {
-                    return false;
-                }
-                pos = expr_end + 1;
+                return false;
             }
+            pos = init_end + 1;
 
-            if(Is(pos, LexerIds::COMMA))
+            if(ParserStatement::Is(T, pos, LexerIds::COMMA))
             {
                 pos++;
             }
-            else if(!Is(pos, LexerIds::RIGHT_BRACE))
+            else if(!ParserStatement::Is(T, pos, LexerIds::RIGHT_BRACE))
             {
                 return false;
             }
         }
 
-        if(!Is(pos, LexerIds::RIGHT_BRACE))
+        if(!ParserStatement::Is(T, pos, LexerIds::RIGHT_BRACE))
         {
             return false;
         }
@@ -302,39 +220,31 @@ namespace vysionc
 
     bool ParserDecls::UnionDecl(const Tokens& T, int cursor, int& endptr)
     {
-        //union Name { int, float };
+        //union Name { TYPE, TYPE, ... } [;]
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        if(!Is(cursor, LexerIds::UNION))
-        {
-            return false;
-        }
-        if(!Is(cursor + 1, LexerIds::UNKNOWN))
-        {
-            return false;
-        }
-        if(!Is(cursor + 2, LexerIds::LEFT_BRACE))
+        if(!ParserStatement::Is(T, cursor, LexerIds::UNION) || !ParserStatement::Is(T, cursor + 1, LexerIds::UNKNOWN) ||
+           !ParserStatement::Is(T, cursor + 2, LexerIds::LEFT_BRACE))
         {
             return false;
         }
 
-        //TYPE [,] ...
         int pos = cursor + 3;
         bool first = true;
-        while(!Is(pos, LexerIds::RIGHT_BRACE))
+        while(!ParserStatement::Is(T, pos, LexerIds::RIGHT_BRACE))
         {
-            if(!first && !Is(pos - 1, LexerIds::COMMA))
+            if(!first && !ParserStatement::Is(T, pos - 1, LexerIds::COMMA))
             {
                 return false;
             }
+
             int type_end = -1;
             if(!ParserDecls::ValidTypeFront(T, pos, type_end))
             {
                 return false;
             }
+
             pos = type_end + 1;
-            if(Is(pos, LexerIds::COMMA))
+            if(ParserStatement::Is(T, pos, LexerIds::COMMA))
             {
                 pos++;
             }
@@ -346,15 +256,7 @@ namespace vysionc
             return false;
         }
 
-        //[;]
-        if(Is(pos + 1, LexerIds::SEMICOLON))
-        {
-            endptr = pos + 1;
-        }
-        else
-        {
-            endptr = pos;
-        }
+        endptr = ParserStatement::Is(T, pos + 1, LexerIds::SEMICOLON) ? pos + 1 : pos;
         return true;
     }
 
@@ -363,9 +265,7 @@ namespace vysionc
         //namespace nome;
         //namespace nome { DECLS }
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        if(!Is(cursor, LexerIds::NAMESPACE))
+        if(!ParserStatement::Is(T, cursor, LexerIds::NAMESPACE))
         {
             return false;
         }
@@ -379,22 +279,19 @@ namespace vysionc
         }
 
         int pos = name_end + 1;
-
-        //namespace nome;
-        if(Is(pos, LexerIds::SEMICOLON))
+        if(ParserStatement::Is(T, pos, LexerIds::SEMICOLON))
         {
             endptr = pos;
             return true;
         }
 
-        //namespace nome { DECLS }
-        if(!Is(pos, LexerIds::LEFT_BRACE))
+        if(!ParserStatement::Is(T, pos, LexerIds::LEFT_BRACE))
         {
             return false;
         }
         pos++;
 
-        while(pos < (int)T.size() && !Is(pos, LexerIds::RIGHT_BRACE))
+        while(pos < (int)T.size() && !ParserStatement::Is(T, pos, LexerIds::RIGHT_BRACE))
         {
             int decl_end = -1;
             if(ParserDecls::ClassDecl(T, pos, decl_end) ||
@@ -416,7 +313,7 @@ namespace vysionc
             }
         }
 
-        if(!Is(pos, LexerIds::RIGHT_BRACE))
+        if(!ParserStatement::Is(T, pos, LexerIds::RIGHT_BRACE))
         {
             return false;
         }
@@ -429,23 +326,20 @@ namespace vysionc
     {
         //[unique] typedef (NAME) = (TYPE);
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
         int pos = cursor;
-        if(Is(pos, LexerIds::UNIQUE))
+        if(ParserStatement::Is(T, pos, LexerIds::UNIQUE))
         {
             pos++;
         }
-        if(!Is(pos, LexerIds::TYPEDEF))
+        if(!ParserStatement::Is(T, pos, LexerIds::TYPEDEF))
         {
             return false;
         }
         pos++;
 
-        //NAME ou (NAME)
-        if(Is(pos, LexerIds::LEFT_PAREN))
+        if(ParserStatement::Is(T, pos, LexerIds::LEFT_PAREN))
         {
-            if(!Is(pos + 1, LexerIds::UNKNOWN) || !Is(pos + 2, LexerIds::RIGHT_PAREN))
+            if(!ParserStatement::Is(T, pos + 1, LexerIds::UNKNOWN) || !ParserStatement::Is(T, pos + 2, LexerIds::RIGHT_PAREN))
             {
                 return false;
             }
@@ -453,28 +347,23 @@ namespace vysionc
         }
         else
         {
-            if(!Is(pos, LexerIds::UNKNOWN))
+            if(!ParserStatement::Is(T, pos, LexerIds::UNKNOWN))
             {
                 return false;
             }
             pos++;
         }
 
-        if(!Is(pos, LexerIds::OP_ASSIGN))
+        if(!ParserStatement::Is(T, pos, LexerIds::OP_ASSIGN))
         {
             return false;
         }
         pos++;
 
-        //TYPE ou (TYPE)
-        if(Is(pos, LexerIds::LEFT_PAREN))
+        int type_end = -1;
+        if(ParserStatement::Is(T, pos, LexerIds::LEFT_PAREN))
         {
-            int type_end = -1;
-            if(!ParserDecls::ValidTypeFront(T, pos + 1, type_end))
-            {
-                return false;
-            }
-            if(!Is(type_end + 1, LexerIds::RIGHT_PAREN))
+            if(!ParserDecls::ValidTypeFront(T, pos + 1, type_end) || !ParserStatement::Is(T, type_end + 1, LexerIds::RIGHT_PAREN))
             {
                 return false;
             }
@@ -482,7 +371,6 @@ namespace vysionc
         }
         else
         {
-            int type_end = -1;
             if(!ParserDecls::ValidTypeFront(T, pos, type_end))
             {
                 return false;
@@ -490,7 +378,7 @@ namespace vysionc
             pos = type_end + 1;
         }
 
-        if(!Is(pos, LexerIds::SEMICOLON))
+        if(!ParserStatement::Is(T, pos, LexerIds::SEMICOLON))
         {
             return false;
         }
@@ -503,24 +391,20 @@ namespace vysionc
     {
         //template<T, int v = 0> class nome { }
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        if(!Is(cursor, LexerIds::TEMPLATE) || !Is(cursor + 1, LexerIds::OP_LESS))
+        if(!ParserStatement::Is(T, cursor, LexerIds::TEMPLATE) || !ParserStatement::Is(T, cursor + 1, LexerIds::OP_LESS))
         {
             return false;
         }
 
-        //PARAMS
         int pos = cursor + 2;
         while(true)
         {
-            //[TYPE] NAME  ou  NAME
-            int type_end = -1;
-            if(ParserDecls::ValidTypeFront(T, pos, type_end) && Is(type_end + 1, LexerIds::UNKNOWN))
+            int name_end = -1;
+            if(ParserStatement::ParseTypedName(*this, T, pos, name_end))
             {
-                pos = type_end + 2;
+                pos = name_end + 1;
             }
-            else if(Is(pos, LexerIds::UNKNOWN))
+            else if(ParserStatement::Is(T, pos, LexerIds::UNKNOWN))
             {
                 pos++;
             }
@@ -529,10 +413,9 @@ namespace vysionc
                 return false;
             }
 
-            //[= DEFAULT]
-            if(Is(pos, LexerIds::OP_ASSIGN))
+            if(ParserStatement::Is(T, pos, LexerIds::OP_ASSIGN))
             {
-                if(Is(pos + 1, LexerIds::AUTO))
+                if(ParserStatement::Is(T, pos + 1, LexerIds::AUTO))
                 {
                     pos += 2;
                 }
@@ -547,31 +430,26 @@ namespace vysionc
                 }
             }
 
-            if(Is(pos, LexerIds::COMMA))
+            if(!ParserStatement::Is(T, pos, LexerIds::COMMA))
             {
-                pos++;
-                continue;
+                break;
             }
-            break;
+            pos++;
         }
 
-        if(!Is(pos, LexerIds::OP_GREATER))
+        if(!ParserStatement::Is(T, pos, LexerIds::OP_GREATER))
         {
             return false;
         }
-        pos++;
 
-        //class ou funcao
-        return ParserDecls::ClassDecl(T, pos, endptr) || ParserDecls::FuncDecl(T, pos, endptr);
+        return ParserDecls::ClassDecl(T, pos + 1, endptr) || ParserDecls::FuncDecl(T, pos + 1, endptr);
     }
 
     bool ParserDecls::ModuleDecl(const Tokens& T, int cursor, int& endptr)
     {
-        //module vsm *;
+        //module vsm [*];
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        if(!Is(cursor, LexerIds::MODULE))
+        if(!ParserStatement::Is(T, cursor, LexerIds::MODULE))
         {
             return false;
         }
@@ -585,87 +463,11 @@ namespace vysionc
         }
 
         int pos = name_end + 1;
-        if(Is(pos, LexerIds::OP_MUL))
+        if(ParserStatement::Is(T, pos, LexerIds::OP_MUL))
         {
             pos++;
         }
-        if(!Is(pos, LexerIds::SEMICOLON))
-        {
-            return false;
-        }
-
-        endptr = pos;
-        return true;
-    }
-
-    bool ParserDecls::ClassBody(const Tokens& T, int cursor, int& endptr)
-    {
-        //MEMBER MEMBER ... }
-        //                ^
-        int pos = cursor;
-        while(pos < (int)T.size() && T[pos].id != LexerIds::RIGHT_BRACE)
-        {
-            int member_end = -1;
-            if(!ParserDecls::ClassMember(T, pos, member_end))
-            {
-                return false;
-            }
-            pos = member_end + 1;
-        }
-
-        if(pos >= (int)T.size())
-        {
-            return false;
-        }
-
-        endptr = pos;
-        return true;
-    }
-
-    bool ParserDecls::InterfaceBody(const Tokens& T, int cursor, int& endptr)
-    {
-        //[ACCESS] [TYPE] NAME ([ARGS]);  ...  }
-        //                                    ^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        int pos = cursor;
-        while(pos < (int)T.size() && !Is(pos, LexerIds::RIGHT_BRACE))
-        {
-            if(Is(pos, LexerIds::PUBLIC) || Is(pos, LexerIds::PRIVATE) || Is(pos, LexerIds::PROTECTED))
-            {
-                pos++;
-            }
-
-            //[TYPE] antes do nome, so se vier outro identificador
-            int name_start = pos;
-            int type_end = -1;
-            if(ParserDecls::ValidTypeFront(T, pos, type_end) && Is(type_end + 1, LexerIds::UNKNOWN))
-            {
-                name_start = type_end + 1;
-            }
-
-            bool sucess = false;
-            int name_end = -1;
-            ParserDecls::GetNamespaceFront(T, name_start, name_end, sucess);
-            if(!sucess)
-            {
-                return false;
-            }
-
-            int args_end = -1;
-            if(!ParserDecls::TupleDecl(T, name_end + 1, args_end))
-            {
-                return false;
-            }
-            if(!Is(args_end + 1, LexerIds::SEMICOLON))
-            {
-                return false;
-            }
-
-            pos = args_end + 2;
-        }
-
-        if(pos >= (int)T.size())
+        if(!ParserStatement::Is(T, pos, LexerIds::SEMICOLON))
         {
             return false;
         }
@@ -678,10 +480,8 @@ namespace vysionc
     {
         //[ACCESS] MEMBER
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
         int pos = cursor;
-        if(Is(pos, LexerIds::PUBLIC) || Is(pos, LexerIds::PRIVATE) || Is(pos, LexerIds::PROTECTED))
+        if(ParserStatement::IsAccess(T, pos))
         {
             pos++;
         }
@@ -711,96 +511,63 @@ namespace vysionc
         //^
         //Name ([ARGS]);
         //Name ([ARGS]) = default;
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        if(!Is(cursor, LexerIds::UNKNOWN) || !Is(cursor + 1, LexerIds::LEFT_PAREN))
+        if(!ParserStatement::Is(T, cursor, LexerIds::UNKNOWN))
         {
             return false;
         }
 
         int args_end = -1;
-        if(!ParserDecls::TupleDecl(T, cursor + 1, args_end))
+        if(!ParserDecls::FunctionArgs(T, cursor + 1, args_end))
         {
             return false;
         }
 
         int after = args_end + 1;
-        if(Is(after, LexerIds::SEMICOLON))
-        {
-            endptr = after;
-            return true;
-        }
-        if(Is(after, LexerIds::OP_ASSIGN) && Is(after + 1, LexerIds::DEFAULT) && Is(after + 2, LexerIds::SEMICOLON))
+        if(ParserStatement::Is(T, after, LexerIds::OP_ASSIGN) && ParserStatement::Is(T, after + 1, LexerIds::DEFAULT) &&
+           ParserStatement::Is(T, after + 2, LexerIds::SEMICOLON))
         {
             endptr = after + 2;
             return true;
         }
 
-        return ParserDecls::Block(T, after, endptr);
+        return ParserDecls::FunctionBody(T, after, endptr);
     }
 
     bool ParserDecls::DestructorDecl(const Tokens& T, int cursor, int& endptr)
     {
-        //[virtual|final|override] ~Name() { BLOCK }
+        //[virtual | final | override] ~Name() { BLOCK }
         //^
-        //[virtual|final|override] ~Name();
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
+        //[virtual | final | override] ~Name();
         int pos = cursor;
-        while(Is(pos, LexerIds::VIRTUAL) || Is(pos, LexerIds::FINAL) || Is(pos, LexerIds::OVERRIDE))
+        while(ParserStatement::Is(T, pos, LexerIds::VIRTUAL) || ParserStatement::Is(T, pos, LexerIds::FINAL) ||
+              ParserStatement::Is(T, pos, LexerIds::OVERRIDE))
         {
             pos++;
         }
 
-        if(!Is(pos, LexerIds::OP_BITWISE_NOT))
-        {
-            return false;
-        }
-        if(!Is(pos + 1, LexerIds::UNKNOWN))
-        {
-            return false;
-        }
-        if(!Is(pos + 2, LexerIds::LEFT_PAREN) || !Is(pos + 3, LexerIds::RIGHT_PAREN))
+        if(!ParserStatement::Is(T, pos, LexerIds::OP_BITWISE_NOT) || !ParserStatement::Is(T, pos + 1, LexerIds::UNKNOWN) ||
+           !ParserStatement::Is(T, pos + 2, LexerIds::LEFT_PAREN) || !ParserStatement::Is(T, pos + 3, LexerIds::RIGHT_PAREN))
         {
             return false;
         }
 
-        int after = pos + 4;
-        if(Is(after, LexerIds::SEMICOLON))
-        {
-            endptr = after;
-            return true;
-        }
-
-        return ParserDecls::Block(T, after, endptr);
+        return ParserDecls::FunctionBody(T, pos + 4, endptr);
     }
 
     bool ParserDecls::PropertyDecl(const Tokens& T, int cursor, int& endptr)
     {
         //TYPE NAME { ... }
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        int type_end = -1;
-        if(!ParserDecls::ValidTypeFront(T, cursor, type_end))
-        {
-            return false;
-        }
-
-        bool sucess = false;
         int name_end = -1;
-        ParserDecls::GetNamespaceFront(T, type_end + 1, name_end, sucess);
-        if(!sucess)
+        if(!ParserStatement::ParseTypedName(*this, T, cursor, name_end))
+        {
+            return false;
+        }
+        if(!ParserStatement::Is(T, name_end + 1, LexerIds::LEFT_BRACE))
         {
             return false;
         }
 
-        if(!Is(name_end + 1, LexerIds::LEFT_BRACE))
-        {
-            return false;
-        }
-
-        //acha a '}' que fecha o bloco da propriedade
         int depth = 0;
         int pos = name_end + 1;
         for(; pos < (int)T.size(); pos++)
@@ -832,41 +599,25 @@ namespace vysionc
     {
         //[TYPE] [NAME] [= EXPR] ;
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        int type_end = -1;
-        if(!ParserDecls::ValidTypeFront(T, cursor, type_end))
-        {
-            return false;
-        }
-
-        bool sucess = false;
         int name_end = -1;
-        ParserDecls::GetNamespaceFront(T, type_end + 1, name_end, sucess);
-        if(!sucess)
+        if(!ParserStatement::ParseTypedName(*this, T, cursor, name_end))
         {
             return false;
         }
 
-        int pos = name_end + 1;
-
-        //[= EXPR]
-        if(Is(pos, LexerIds::OP_ASSIGN))
-        {
-            int expr_end = -1;
-            if(!ParserDecls::Expression(T, pos + 1, expr_end))
-            {
-                return false;
-            }
-            pos = expr_end + 1;
-        }
-
-        if(!Is(pos, LexerIds::SEMICOLON))
+        int init_end = -1;
+        if(!ParserStatement::ParseInitializer(*this, T, name_end + 1, init_end))
         {
             return false;
         }
 
-        endptr = pos;
+        int semicolon = init_end + 1;
+        if(!ParserStatement::Is(T, semicolon, LexerIds::SEMICOLON))
+        {
+            return false;
+        }
+
+        endptr = semicolon;
         return true;
     }
 
@@ -874,7 +625,7 @@ namespace vysionc
     {
         //static class Name { BODY }
         //^
-        if(!(cursor < (int)T.size() && T[cursor].id == LexerIds::STATIC))
+        if(!ParserStatement::Is(T, cursor, LexerIds::STATIC))
         {
             return false;
         }
@@ -885,21 +636,17 @@ namespace vysionc
     bool ParserDecls::FriendDecl(const Tokens& T, int cursor, int& endptr)
     {
         //friend class Name;
-        //friend void(*func)(mut Nome);
+        //friend TYPE (*NAME) (ARGS);
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        if(!Is(cursor, LexerIds::FRIEND))
+        if(!ParserStatement::Is(T, cursor, LexerIds::FRIEND))
         {
             return false;
         }
 
         int pos = cursor + 1;
-
-        //friend class Name;
-        if(Is(pos, LexerIds::CLASS))
+        if(ParserStatement::Is(T, pos, LexerIds::CLASS))
         {
-            if(!Is(pos + 1, LexerIds::UNKNOWN) || !Is(pos + 2, LexerIds::SEMICOLON))
+            if(!ParserStatement::Is(T, pos + 1, LexerIds::UNKNOWN) || !ParserStatement::Is(T, pos + 2, LexerIds::SEMICOLON))
             {
                 return false;
             }
@@ -907,7 +654,6 @@ namespace vysionc
             return true;
         }
 
-        //friend TYPE(*NAME)(ARGS);
         int type_end = -1;
         if(!ParserDecls::ValidTypeFront(T, pos, type_end))
         {
@@ -915,18 +661,18 @@ namespace vysionc
         }
 
         pos = type_end + 1;
-        if(!Is(pos, LexerIds::LEFT_PAREN) || !Is(pos + 1, LexerIds::OP_MUL) ||
-           !Is(pos + 2, LexerIds::UNKNOWN) || !Is(pos + 3, LexerIds::RIGHT_PAREN))
+        if(!ParserStatement::Is(T, pos, LexerIds::LEFT_PAREN) || !ParserStatement::Is(T, pos + 1, LexerIds::OP_MUL) ||
+           !ParserStatement::Is(T, pos + 2, LexerIds::UNKNOWN) || !ParserStatement::Is(T, pos + 3, LexerIds::RIGHT_PAREN))
         {
             return false;
         }
 
         int args_end = -1;
-        if(!ParserDecls::TupleDecl(T, pos + 4, args_end))
+        if(!ParserDecls::FunctionArgs(T, pos + 4, args_end))
         {
             return false;
         }
-        if(!Is(args_end + 1, LexerIds::SEMICOLON))
+        if(!ParserStatement::Is(T, args_end + 1, LexerIds::SEMICOLON))
         {
             return false;
         }
@@ -939,9 +685,7 @@ namespace vysionc
     {
         //: Base1, public Base2
         //^
-        auto Is = [&T](int i, LexerIds id) { return i >= 0 && i < (int)T.size() && T[i].id == id; };
-
-        if(!Is(cursor, LexerIds::COLON))
+        if(!ParserStatement::Is(T, cursor, LexerIds::COLON))
         {
             return false;
         }
@@ -949,7 +693,7 @@ namespace vysionc
         int pos = cursor + 1;
         while(true)
         {
-            if(Is(pos, LexerIds::PUBLIC) || Is(pos, LexerIds::PRIVATE) || Is(pos, LexerIds::PROTECTED))
+            if(ParserStatement::IsAccess(T, pos))
             {
                 pos++;
             }
@@ -963,15 +707,83 @@ namespace vysionc
             }
 
             pos = name_end + 1;
-            if(Is(pos, LexerIds::COMMA))
+            if(!ParserStatement::Is(T, pos, LexerIds::COMMA))
             {
-                pos++;
-                continue;
+                break;
             }
-            break;
+            pos++;
         }
 
         endptr = pos - 1;
+        return true;
+    }
+
+    bool ParserDecls::ClassBody(const Tokens& T, int cursor, int& endptr)
+    {
+        //MEMBER MEMBER ... }
+        //                ^
+        int pos = cursor;
+        while(pos < (int)T.size() && !ParserStatement::Is(T, pos, LexerIds::RIGHT_BRACE))
+        {
+            int member_end = -1;
+            if(!ParserDecls::ClassMember(T, pos, member_end))
+            {
+                return false;
+            }
+            pos = member_end + 1;
+        }
+
+        if(pos >= (int)T.size())
+        {
+            return false;
+        }
+
+        endptr = pos;
+        return true;
+    }
+
+    bool ParserDecls::InterfaceBody(const Tokens& T, int cursor, int& endptr)
+    {
+        //[ACCESS] [TYPE] NAME ([ARGS]);  ...  }
+        //                                    ^
+        int pos = cursor;
+        while(pos < (int)T.size() && !ParserStatement::Is(T, pos, LexerIds::RIGHT_BRACE))
+        {
+            if(ParserStatement::IsAccess(T, pos))
+            {
+                pos++;
+            }
+
+            int name_end = -1;
+            if(!ParserStatement::ParseTypedName(*this, T, pos, name_end))
+            {
+                bool sucess = false;
+                ParserDecls::GetNamespaceFront(T, pos, name_end, sucess);
+                if(!sucess)
+                {
+                    return false;
+                }
+            }
+
+            int args_end = -1;
+            if(!ParserDecls::FunctionArgs(T, name_end + 1, args_end))
+            {
+                return false;
+            }
+            if(!ParserStatement::Is(T, args_end + 1, LexerIds::SEMICOLON))
+            {
+                return false;
+            }
+
+            pos = args_end + 2;
+        }
+
+        if(pos >= (int)T.size())
+        {
+            return false;
+        }
+
+        endptr = pos;
         return true;
     }
 }
