@@ -1,7 +1,27 @@
 
+/*
+======================================
+file /vysionc/lexer_tables.hpp
+
+
+Description:
+    Defines the fundamental lexical structures
+    used by the Vysion compiler.
+
+    Provides a centralized enumeration of language
+    keywords, operators, delimiters, literal types,
+    and special tokens.
+
+    Also defines token classification formats
+    and the Token structure used to store
+    lexemes and their corresponding identifiers.
+
+
+======================================
+*/
 #ifndef LEXER_TABLES_HPP
 #define LEXER_TABLES_HPP
-
+#include <vector>
 #include <string>
 
 namespace vysionc 
@@ -217,6 +237,20 @@ namespace vysionc
         LexerIds id;
         Format f;
     };
+    struct Token_out: Token 
+    {
+        int line;
+        int col;
+    };
+    struct LexerTables
+    {
+        static std::vector<Token> Table;
+        LexerTables();
+        virtual ~LexerTables();
+
+        bool ItemStarts(const std::string& s);
+    };
+    
 }
 
 #endif
