@@ -1,3 +1,26 @@
+/*
+======================================
+file /vysionc/tokenizer.hpp
+
+
+Description:
+    Defines the tokenizer component responsible
+    for performing lexical analysis of Vysion
+    source code.
+
+    Provides the tokenizer structure, which
+    processes source text, identifies lexemes,
+    classifies tokens using the lexical tables,
+    and stores their corresponding identifiers,
+    formats, and source positions.
+
+    Also provides the interface for converting
+    source code into a sequence of tokens.
+
+
+======================================
+*/
+
 #ifndef TOKENIZER_HPP
 #define TOKENIZER_HPP
 #include <lexer/lexer_tables.hpp>
