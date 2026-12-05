@@ -1,0 +1,65 @@
+#ifndef SEMA_TYPE_CHECKER_HPP
+#define SEMA_TYPE_CHECKER_HPP
+
+#include <sema/resolver.hpp>
+#include <string>
+
+namespace vysionc
+{
+    // Tipo semântico de uma expressão ou declaração.
+    // is_unknown evita cascatas: tipos não determinados nunca geram erro.
+    struct TypeInfo
+    {
+        LexerIds base = LexerIds::UNKNOWN;
+        const Symbol* klass = nullptr;
+        int pointers = 0;
+        int references = 0;
+        int arrays = 0;
+        bool is_const = false;
+        bool is_null = false;
+        bool is_unknown = true;
+
+        static TypeInfo Unknown();
+        static TypeInfo Primitive(LexerIds base);
+        static TypeInfo Class(const Symbol* klass);
+        static TypeInfo Null();
+
+        bool Is_Pointer() const;
+        bool Is_Integral() const;
+        bool Is_Floating() const;
+        bool Is_Numeric() const;
+        bool Is_Boolean() const;
+        bool Is_Void() const;
+        bool Same_As(const TypeInfo& other) const;
+    };
+
+    enum class Conversion
+    {
+        Exact,
+        Implicit,
+        Narrowing,
+        Incompatible
+    };
+
+    struct TypeChecker
+    {
+        explicit TypeChecker(const Resolver& resolver);
+
+        TypeInfo From_Type(const nodes::Type& type) const;
+        TypeInfo From_Symbol(const Symbol& symbol) const;
+
+        Conversion Convert(const TypeInfo& from, const TypeInfo& to) const;
+        TypeInfo Binary(const TypeInfo& left, const TypeInfo& right, LexerIds op, bool& valid) const;
+        TypeInfo Unary(const TypeInfo& operand, LexerIds op, bool& valid) const;
+
+        bool Is_Derived(const Symbol& derived, const Symbol& base) const;
+        std::string To_String(const TypeInfo& type) const;
+
+    protected:
+        const Resolver& __Resolver;
+    };
+
+    const char* Operator_Name(LexerIds op);
+}
+
+#endif

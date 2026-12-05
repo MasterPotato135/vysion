@@ -1,0 +1,53 @@
+#ifndef SEMA_SYMBOL_HPP
+#define SEMA_SYMBOL_HPP
+
+#include <ast/nodes.hpp>
+#include <string>
+#include <vector>
+
+namespace vysionc
+{
+    struct Scope;
+
+    // Entidade declarada (classe, função, variável, campo, parâmetro...).
+    // Os tipos de símbolo reutilizam AstIds, sem classificação paralela.
+    struct Symbol
+    {
+        std::string name;
+        vysionc::AstIds kind = vysionc::AstIds::NODE;
+        const nodes::node* declaration = nullptr;
+
+        // Tipo do valor (variável, campo, parâmetro, propriedade) ou tipo de retorno (função).
+        const nodes::Type* type = nullptr;
+
+        // Assinatura de parâmetros, usada para distinguir sobrecargas.
+        std::string signature;
+
+        LexerIds access = LexerIds::PUBLIC;
+        bool is_static = false;
+        bool is_sealed = false;
+
+        // Função cuja chamada é permitida em inicialização de variável global.
+        bool is_constant = false;
+
+        // Classe que declara este membro (nullptr para declarações de escopo global).
+        const Symbol* owner = nullptr;
+
+        // Escopo onde o símbolo foi declarado.
+        const Scope* home = nullptr;
+
+        // Escopo interno (somente para classes/structs).
+        Scope* body = nullptr;
+
+        // Classes base já resolvidas (preenchido pelo vínculo de herança).
+        std::vector<const Symbol*> bases;
+
+        bool Is_Type() const;
+        bool Is_Function() const;
+        bool Is_Variable() const;
+        const nodes::FuncDecl* Function() const;
+        const nodes::ClassDecl* Class() const;
+    };
+}
+
+#endif

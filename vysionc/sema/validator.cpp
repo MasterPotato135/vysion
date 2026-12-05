@@ -1,0 +1,284 @@
+#include <sema/validator.hpp>
+#include <set>
+
+namespace vysionc
+{
+    namespace
+    {
+        bool Reaches(const Symbol& from, const Symbol& target, std::set<const Symbol*>& visited)
+        {
+            for(const Symbol* base : from.bases)
+            {
+                if(base == &target)
+                {
+                    return true;
+                }
+                if(visited.insert(base).second && Reaches(*base, target, visited))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    Validator::Validator(Resolver& resolver, Diagnostics& diagnostics)
+        : __Resolver(resolver), __Diagnostics(diagnostics)
+    {
+    }
+
+    bool Validator::Validate_Global_Scope(const nodes::node& node)
+    {
+        switch(node.id)
+        {
+            case vysionc::AstIds::VAR_DECL:
+            case vysionc::AstIds::VOLATILE_DECL:
+            case vysionc::AstIds::CLASS_DECL:
+            case vysionc::AstIds::STRUCT_DECL:
+            case vysionc::AstIds::SEALED_DECL:
+            case vysionc::AstIds::PARTIAL_DECL:
+                return true;
+
+            case vysionc::AstIds::STATEMENT:
+                return false;
+
+            default:
+            {
+                std::string element;
+                std::string what = Describe_Global_Violation(node, element);
+                __Diagnostics.Report(Severity::Error, DiagnosticKind::GLOBAL_SCOPE_VIOLATION, &node, element,
+                                     "Não é permitido declarar " + what +
+                                     " no escopo global; apenas classes e variáveis globais são aceitas.");
+                return false;
+            }
+        }
+    }
+
+    void Validator::Link_Inheritance(const std::vector<Symbol*>& classes)
+    {
+        for(Symbol* cls : classes)
+        {
+            const nodes::ClassDecl* decl = cls->Class();
+            if(!decl)
+            {
+                continue;
+            }
+
+            for(const auto& base : decl->bases)
+            {
+                if(!base)
+                {
+                    continue;
+                }
+
+                std::string name = Resolver::Join(base->Names);
+                Symbol* target = nullptr;
+                for(Symbol* candidate : __Resolver.Resolve_Path(base->Names, cls->home))
+                {
+                    if(candidate->Is_Type())
+                    {
+                        target = candidate;
+                        break;
+                    }
+                }
+
+                if(!target)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::UNDECLARED_IDENTIFIER, decl, name,
+                                         "A classe base '" + name + "' não foi declarada.");
+                    continue;
+                }
+
+                if(target == cls)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_INHERITANCE, decl, name,
+                                         "A classe '" + cls->name + "' não pode herdar de si mesma.");
+                    continue;
+                }
+
+                if(target->is_sealed)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_INHERITANCE, decl, name,
+                                         "A classe '" + name + "' é sealed e não pode ser herdada.");
+                    continue;
+                }
+
+                cls->bases.push_back(target);
+            }
+        }
+
+        for(Symbol* cls : classes)
+        {
+            std::set<const Symbol*> visited;
+            if(Reaches(*cls, *cls, visited))
+            {
+                __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_INHERITANCE, cls->declaration,
+                                     cls->name, "Herança cíclica envolvendo a classe '" + cls->name + "'.");
+            }
+        }
+    }
+
+    void Validator::Validate_Class(const Symbol& cls)
+    {
+        const nodes::ClassDecl* decl = cls.Class();
+        if(!decl || !decl->body)
+        {
+            return;
+        }
+
+        int destructors = 0;
+        for(const auto& member : decl->body->members)
+        {
+            if(!member || member->id != vysionc::AstIds::CLASS_MEMBER)
+            {
+                continue;
+            }
+
+            const auto& class_member = static_cast<const nodes::ClassMember&>(*member);
+            if(!class_member.member)
+            {
+                continue;
+            }
+
+            if(class_member.member->id == vysionc::AstIds::FUNC_DECL)
+            {
+                Validate_Method(static_cast<const nodes::FuncDecl&>(*class_member.member), cls);
+            }
+            else if(class_member.member->id == vysionc::AstIds::DESTRUCTOR_DECL)
+            {
+                ++destructors;
+                if(destructors > 1)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::DUPLICATE_DECLARATION,
+                                         class_member.member.get(), cls.name,
+                                         "A classe '" + cls.name + "' declara mais de um destrutor.");
+                }
+            }
+        }
+    }
+
+    void Validator::Validate_Method(const nodes::FuncDecl& method, const Symbol& owner)
+    {
+        if(method.is_static && method.is_virtual)
+        {
+            __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_MODIFIER, &method, method.name,
+                                 "O método '" + method.name + "' não pode ser static e virtual ao mesmo tempo.");
+        }
+        if(method.is_static && method.is_override)
+        {
+            __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_MODIFIER, &method, method.name,
+                                 "O método '" + method.name + "' não pode ser static e override ao mesmo tempo.");
+        }
+        if(method.is_static && method.is_final)
+        {
+            __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_MODIFIER, &method, method.name,
+                                 "O método '" + method.name + "' não pode ser static e final ao mesmo tempo.");
+        }
+        if(method.is_async && method.is_sync)
+        {
+            __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_MODIFIER, &method, method.name,
+                                 "O método '" + method.name + "' não pode ser async e sync ao mesmo tempo.");
+        }
+
+        if(!method.is_override)
+        {
+            return;
+        }
+
+        bool found = false;
+        for(const Symbol* base : owner.bases)
+        {
+            for(Symbol* inherited : __Resolver.Find_Members(*base, method.name))
+            {
+                const nodes::FuncDecl* base_method = inherited->Function();
+                if(!base_method || found)
+                {
+                    continue;
+                }
+
+                found = true;
+                std::string base_name = inherited->owner ? inherited->owner->name : base->name;
+                if(base_method->is_final)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_OVERRIDE, &method, method.name,
+                                         "O método '" + method.name + "' de '" + base_name +
+                                         "' é final e não pode ser sobrescrito.");
+                }
+                else if(!base_method->is_virtual && !base_method->is_override)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_OVERRIDE, &method, method.name,
+                                         "O método '" + method.name + "' de '" + base_name +
+                                         "' não é virtual e não pode ser sobrescrito.");
+                }
+            }
+        }
+
+        if(!found)
+        {
+            __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_OVERRIDE, &method, method.name,
+                                 "O método '" + method.name + "' não sobrescreve nenhum método de classe base.");
+        }
+    }
+
+    std::string Validator::Describe_Global_Violation(const nodes::node& node, std::string& element) const
+    {
+        switch(node.id)
+        {
+            case vysionc::AstIds::FUNC_DECL:
+                element = static_cast<const nodes::FuncDecl&>(node).name;
+                return "a função '" + element + "'";
+
+            case vysionc::AstIds::ASYNC_DECL:
+            {
+                const auto& wrapper = static_cast<const nodes::AsyncDecl&>(node);
+                if(wrapper.func)
+                {
+                    element = wrapper.func->name;
+                }
+                return "a função assíncrona '" + element + "'";
+            }
+
+            case vysionc::AstIds::IF_STATEMENT:
+            case vysionc::AstIds::IF_CONST_STATEMENT:
+                return "a estrutura de controle 'if'";
+            case vysionc::AstIds::FOR_STATEMENT:
+                return "a estrutura de controle 'for'";
+            case vysionc::AstIds::WHILE_STATEMENT:
+                return "a estrutura de controle 'while'";
+            case vysionc::AstIds::MATCH_STATEMENT:
+                return "a estrutura de controle 'match'";
+            case vysionc::AstIds::BLOCK:
+                return "um bloco de código";
+            case vysionc::AstIds::RETURN_STATEMENT:
+                return "a instrução 'return'";
+
+            case vysionc::AstIds::ENUM_DECL:
+                element = static_cast<const nodes::EnumDecl&>(node).name;
+                return "o enum '" + element + "'";
+            case vysionc::AstIds::INTERFACE_DECL:
+                element = static_cast<const nodes::InterfaceDecl&>(node).name;
+                return "a interface '" + element + "'";
+            case vysionc::AstIds::UNION_DECL:
+                element = static_cast<const nodes::UnionDecl&>(node).name;
+                return "a union '" + element + "'";
+            case vysionc::AstIds::NAMESPACE_DECL:
+                return "um namespace";
+            case vysionc::AstIds::TYPEDEF_DECL:
+                element = static_cast<const nodes::TypedefDecl&>(node).alias;
+                return "o typedef '" + element + "'";
+            case vysionc::AstIds::UNIQUE_DECL:
+                return "um typedef";
+            case vysionc::AstIds::TEMPLATE_DECL:
+                return "um template";
+            case vysionc::AstIds::IMPORT_DECL:
+                return "um import";
+            case vysionc::AstIds::REQUIRE_DECL:
+                return "um require";
+            case vysionc::AstIds::MODULE_DECL:
+                return "um module";
+
+            default:
+                return "uma construção";
+        }
+    }
+}

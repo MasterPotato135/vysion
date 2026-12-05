@@ -1,0 +1,457 @@
+#include <sema/resolver.hpp>
+#include <set>
+
+namespace vysionc
+{
+    namespace
+    {
+        std::string Type_Key(const nodes::Type& type)
+        {
+            std::string key = type.name ? Resolver::Join(type.name->Names)
+                                        : std::to_string(static_cast<int>(type.base));
+            key += std::string(static_cast<std::size_t>(type.pointers), '*');
+            key += std::string(static_cast<std::size_t>(type.references), '&');
+            key += std::string(static_cast<std::size_t>(type.arrays), '[');
+            for(const auto& argument : type.args)
+            {
+                if(argument)
+                {
+                    key += "<" + Type_Key(*argument) + ">";
+                }
+            }
+            return key;
+        }
+
+        std::string Signature_Of(const nodes::FuncDecl& function)
+        {
+            std::string signature;
+            for(const auto& parameter : function.params)
+            {
+                if(!parameter)
+                {
+                    continue;
+                }
+                signature += parameter->t ? Type_Key(*parameter->t) : std::string("?");
+                if(parameter->is_varg)
+                {
+                    signature += "...";
+                }
+                signature += ",";
+            }
+            return signature;
+        }
+
+        // Coleta membros de uma classe e de suas bases. Um método da base
+        // com a mesma assinatura de um método já encontrado na classe derivada
+        // é ocultado (override) e não entra no resultado.
+        void Collect_Members(const Symbol& cls, const std::string& name,
+                             std::set<const Symbol*>& visited, std::vector<Symbol*>& out)
+        {
+            if(!visited.insert(&cls).second)
+            {
+                return;
+            }
+
+            if(cls.body)
+            {
+                for(Symbol* candidate : cls.body->Find_Local(name))
+                {
+                    bool shadowed = false;
+                    if(candidate->Is_Function())
+                    {
+                        for(const Symbol* existing : out)
+                        {
+                            if(existing->Is_Function() && existing->signature == candidate->signature)
+                            {
+                                shadowed = true;
+                            }
+                        }
+                    }
+                    if(!shadowed)
+                    {
+                        out.push_back(candidate);
+                    }
+                }
+            }
+
+            for(const Symbol* base : cls.bases)
+            {
+                if(base)
+                {
+                    Collect_Members(*base, name, visited, out);
+                }
+            }
+        }
+    }
+
+    Resolver::Resolver(Diagnostics& diagnostics) : __Diagnostics(diagnostics)
+    {
+        Reset();
+    }
+
+    void Resolver::Reset()
+    {
+        __By_Declaration.clear();
+        __Classes.clear();
+        __Stack.clear();
+        __Scopes.clear();
+        __Global = Create_Scope(ScopeKind::Global, nullptr);
+        __Stack.push_back(__Global);
+    }
+
+    Scope* Resolver::Global() const
+    {
+        return __Global;
+    }
+
+    Scope* Resolver::Current() const
+    {
+        return __Stack.back();
+    }
+
+    void Resolver::Enter(Scope* scope)
+    {
+        __Stack.push_back(scope);
+    }
+
+    void Resolver::Leave()
+    {
+        if(__Stack.size() > 1)
+        {
+            __Stack.pop_back();
+        }
+    }
+
+    Scope* Resolver::Create_Scope(ScopeKind kind, Scope* parent)
+    {
+        __Scopes.push_back(std::make_unique<Scope>(kind, parent));
+        return __Scopes.back().get();
+    }
+
+    void Resolver::Declare_Top_Level(const nodes::node& node)
+    {
+        switch(node.id)
+        {
+            case vysionc::AstIds::VAR_DECL:
+                Declare_Variable(static_cast<const nodes::VarDecl&>(node), *__Global);
+                break;
+
+            case vysionc::AstIds::VOLATILE_DECL:
+            {
+                const auto& wrapper = static_cast<const nodes::VolatileDecl&>(node);
+                if(wrapper.var)
+                {
+                    Declare_Variable(*wrapper.var, *__Global);
+                }
+                break;
+            }
+
+            case vysionc::AstIds::CLASS_DECL:
+            case vysionc::AstIds::STRUCT_DECL:
+            case vysionc::AstIds::SEALED_DECL:
+            case vysionc::AstIds::PARTIAL_DECL:
+            {
+                const nodes::ClassDecl* cls = As_Class(node);
+                if(cls)
+                {
+                    Declare_Class(*cls, node, *__Global, node.id == vysionc::AstIds::SEALED_DECL,
+                                  nullptr, LexerIds::PUBLIC);
+                }
+                break;
+            }
+
+            case vysionc::AstIds::FUNC_DECL:
+                Declare_Function(static_cast<const nodes::FuncDecl&>(node), *__Global, nullptr, LexerIds::PUBLIC);
+                break;
+
+            case vysionc::AstIds::ASYNC_DECL:
+            {
+                const auto& wrapper = static_cast<const nodes::AsyncDecl&>(node);
+                if(wrapper.func)
+                {
+                    Declare_Function(*wrapper.func, *__Global, nullptr, LexerIds::PUBLIC);
+                }
+                break;
+            }
+
+            default:
+                break;
+        }
+    }
+
+    Symbol* Resolver::Declare_Local(const std::string& name, vysionc::AstIds kind,
+                                    const nodes::node& origin, const nodes::Type* type)
+    {
+        auto symbol = std::make_unique<Symbol>();
+        symbol->name = name;
+        symbol->kind = kind;
+        symbol->declaration = &origin;
+        symbol->type = type;
+        symbol->home = Current();
+        return Declare(*Current(), std::move(symbol), origin);
+    }
+
+    Lookup Resolver::Find(const std::string& name, const Scope* from) const
+    {
+        Lookup result;
+        for(const Scope* scope = from; scope; scope = scope->parent)
+        {
+            std::vector<Symbol*> local = scope->Find_Local(name);
+            if(!local.empty())
+            {
+                result.symbols = local;
+                result.scope = scope;
+                return result;
+            }
+
+            if(scope->kind == ScopeKind::Class && scope->owner)
+            {
+                std::set<const Symbol*> visited;
+                std::vector<Symbol*> inherited;
+                for(const Symbol* base : scope->owner->bases)
+                {
+                    if(base)
+                    {
+                        Collect_Members(*base, name, visited, inherited);
+                    }
+                }
+                if(!inherited.empty())
+                {
+                    result.symbols = inherited;
+                    result.scope = scope;
+                    return result;
+                }
+            }
+        }
+        return result;
+    }
+
+    std::vector<Symbol*> Resolver::Find_Members(const Symbol& cls, const std::string& name) const
+    {
+        std::vector<Symbol*> members;
+        std::set<const Symbol*> visited;
+        Collect_Members(cls, name, visited, members);
+        return members;
+    }
+
+    std::vector<Symbol*> Resolver::Resolve_Path(const std::vector<std::string>& names, const Scope* from) const
+    {
+        if(names.empty())
+        {
+            return {};
+        }
+
+        std::vector<Symbol*> current = Find(names[0], from).symbols;
+        for(std::size_t i = 1; i < names.size(); ++i)
+        {
+            if(current.size() != 1 || !current[0]->body)
+            {
+                return {};
+            }
+            current = Find_Members(*current[0], names[i]);
+        }
+        return current;
+    }
+
+    Symbol* Resolver::Find_Type(const std::vector<std::string>& names, const Scope* from) const
+    {
+        for(Symbol* symbol : Resolve_Path(names, from))
+        {
+            if(symbol->Is_Type())
+            {
+                return symbol;
+            }
+        }
+        return nullptr;
+    }
+
+    Symbol* Resolver::Symbol_Of(const nodes::node* declaration) const
+    {
+        auto found = __By_Declaration.find(declaration);
+        return found == __By_Declaration.end() ? nullptr : found->second;
+    }
+
+    const std::vector<Symbol*>& Resolver::Classes() const
+    {
+        return __Classes;
+    }
+
+    const nodes::ClassDecl* Resolver::As_Class(const nodes::node& node)
+    {
+        switch(node.id)
+        {
+            case vysionc::AstIds::CLASS_DECL:
+            case vysionc::AstIds::STRUCT_DECL:
+                return static_cast<const nodes::ClassDecl*>(&node);
+            case vysionc::AstIds::SEALED_DECL:
+                return static_cast<const nodes::SealedDecl&>(node).cls.get();
+            case vysionc::AstIds::PARTIAL_DECL:
+                return static_cast<const nodes::PartialDecl&>(node).cls.get();
+            default:
+                return nullptr;
+        }
+    }
+
+    std::string Resolver::Join(const std::vector<std::string>& names)
+    {
+        std::string joined;
+        for(std::size_t i = 0; i < names.size(); ++i)
+        {
+            if(i > 0)
+            {
+                joined += "::";
+            }
+            joined += names[i];
+        }
+        return joined;
+    }
+
+    bool Resolver::Is_Constant_Declaration(const nodes::FuncDecl& function)
+    {
+        (void)function;
+        return false;
+    }
+
+    Symbol* Resolver::Declare(Scope& scope, std::unique_ptr<Symbol> symbol, const nodes::node& origin)
+    {
+        std::string name = symbol->name;
+        Symbol* declared = scope.Declare(std::move(symbol));
+        if(!declared)
+        {
+            __Diagnostics.Report(Severity::Error, DiagnosticKind::DUPLICATE_DECLARATION, &origin, name,
+                                 "'" + name + "' já foi declarado neste escopo.");
+            return nullptr;
+        }
+
+        if(declared->declaration)
+        {
+            __By_Declaration[declared->declaration] = declared;
+        }
+        return declared;
+    }
+
+    Symbol* Resolver::Declare_Variable(const nodes::VarDecl& variable, Scope& scope)
+    {
+        auto symbol = std::make_unique<Symbol>();
+        symbol->name = variable.name;
+        symbol->kind = vysionc::AstIds::VAR_DECL;
+        symbol->declaration = &variable;
+        symbol->type = variable.type.get();
+        symbol->home = &scope;
+        return Declare(scope, std::move(symbol), variable);
+    }
+
+    Symbol* Resolver::Declare_Function(const nodes::FuncDecl& function, Scope& scope,
+                                       const Symbol* owner, LexerIds access)
+    {
+        auto symbol = std::make_unique<Symbol>();
+        symbol->name = function.name;
+        symbol->kind = vysionc::AstIds::FUNC_DECL;
+        symbol->declaration = &function;
+        symbol->type = function.return_type.get();
+        symbol->signature = Signature_Of(function);
+        symbol->is_static = function.is_static;
+        symbol->is_constant = Is_Constant_Declaration(function);
+        symbol->owner = owner;
+        symbol->access = access;
+        symbol->home = &scope;
+        return Declare(scope, std::move(symbol), function);
+    }
+
+    Symbol* Resolver::Declare_Class(const nodes::ClassDecl& cls, const nodes::node& origin, Scope& parent,
+                                    bool sealed, const Symbol* owner, LexerIds access)
+    {
+        auto symbol = std::make_unique<Symbol>();
+        symbol->name = cls.name;
+        symbol->kind = cls.is_struct ? vysionc::AstIds::STRUCT_DECL : vysionc::AstIds::CLASS_DECL;
+        symbol->declaration = &cls;
+        symbol->is_sealed = sealed || cls.is_sealed;
+        symbol->owner = owner;
+        symbol->access = access;
+        symbol->home = &parent;
+
+        Symbol* class_symbol = Declare(parent, std::move(symbol), origin);
+        if(!class_symbol)
+        {
+            return nullptr;
+        }
+
+        Scope* body = Create_Scope(ScopeKind::Class, &parent);
+        body->owner = class_symbol;
+        class_symbol->body = body;
+        __Classes.push_back(class_symbol);
+
+        if(!cls.body)
+        {
+            return class_symbol;
+        }
+
+        for(const auto& member : cls.body->members)
+        {
+            if(!member || member->id != vysionc::AstIds::CLASS_MEMBER)
+            {
+                continue;
+            }
+
+            const auto& class_member = static_cast<const nodes::ClassMember&>(*member);
+            if(!class_member.member)
+            {
+                continue;
+            }
+
+            const nodes::node& inner = *class_member.member;
+            switch(inner.id)
+            {
+                case vysionc::AstIds::FUNC_DECL:
+                    Declare_Function(static_cast<const nodes::FuncDecl&>(inner), *body,
+                                     class_symbol, class_member.access);
+                    break;
+
+                case vysionc::AstIds::FIELD_DECL:
+                case vysionc::AstIds::PROPERTY_DECL:
+                {
+                    std::string name;
+                    const nodes::Type* type = nullptr;
+                    if(inner.id == vysionc::AstIds::FIELD_DECL)
+                    {
+                        const auto& field = static_cast<const nodes::FieldDecl&>(inner);
+                        name = field.name;
+                        type = field.type.get();
+                    }
+                    else
+                    {
+                        const auto& property = static_cast<const nodes::PropertyDecl&>(inner);
+                        name = property.name;
+                        type = property.type.get();
+                    }
+
+                    auto member_symbol = std::make_unique<Symbol>();
+                    member_symbol->name = name;
+                    member_symbol->kind = inner.id;
+                    member_symbol->declaration = &inner;
+                    member_symbol->type = type;
+                    member_symbol->owner = class_symbol;
+                    member_symbol->access = class_member.access;
+                    member_symbol->home = body;
+                    Declare(*body, std::move(member_symbol), inner);
+                    break;
+                }
+
+                case vysionc::AstIds::STATIC_CLASS_DECL:
+                {
+                    const auto& nested = static_cast<const nodes::StaticClassDecl&>(inner);
+                    if(nested.cls)
+                    {
+                        Declare_Class(*nested.cls, inner, *body, false, class_symbol, class_member.access);
+                    }
+                    break;
+                }
+
+                default:
+                    break;
+            }
+        }
+
+        return class_symbol;
+    }
+}

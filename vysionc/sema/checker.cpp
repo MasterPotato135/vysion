@@ -1,0 +1,1238 @@
+#include <sema/checker.hpp>
+#include <algorithm>
+
+namespace vysionc
+{
+    namespace
+    {
+        std::vector<std::string> Split_Path(const std::string& text)
+        {
+            std::vector<std::string> parts;
+            std::size_t start = 0;
+            while(true)
+            {
+                std::size_t at = text.find("::", start);
+                if(at == std::string::npos)
+                {
+                    parts.push_back(text.substr(start));
+                    break;
+                }
+                parts.push_back(text.substr(start, at - start));
+                start = at + 2;
+            }
+            return parts;
+        }
+
+        bool Accepts_Arity(const nodes::FuncDecl& function, std::size_t count)
+        {
+            std::size_t required = 0;
+            std::size_t fixed = 0;
+            bool variadic = false;
+            for(const auto& parameter : function.params)
+            {
+                if(!parameter)
+                {
+                    continue;
+                }
+                if(parameter->is_varg)
+                {
+                    variadic = true;
+                    continue;
+                }
+                ++fixed;
+                if(!parameter->default_value)
+                {
+                    ++required;
+                }
+            }
+
+            if(count < required)
+            {
+                return false;
+            }
+            return variadic || count <= fixed;
+        }
+
+        std::string Name_Of(const Expr_Result& result)
+        {
+            return result.symbols.size() == 1 ? result.symbols[0]->name : std::string();
+        }
+    }
+
+    Checker::Checker(Resolver& resolver, Validator& validator, Diagnostics& diagnostics)
+        : __Resolver(resolver), __Validator(validator), __Diagnostics(diagnostics), __Types(resolver)
+    {
+    }
+
+    void Checker::Check_Program(const std::vector<std::unique_ptr<nodes::node>>& program)
+    {
+        for(const auto& node : program)
+        {
+            if(node)
+            {
+                Check_Top_Level(*node);
+            }
+        }
+    }
+
+    void Checker::Error(DiagnosticKind kind, const nodes::node* origin, const std::string& element,
+                        const std::string& message)
+    {
+        __Diagnostics.Report(Severity::Error, kind, origin, element, message);
+    }
+
+    void Checker::Check_Top_Level(const nodes::node& node)
+    {
+        switch(node.id)
+        {
+            case vysionc::AstIds::VAR_DECL:
+                Check_Global_Var(static_cast<const nodes::VarDecl&>(node));
+                break;
+
+            case vysionc::AstIds::VOLATILE_DECL:
+            {
+                const auto& wrapper = static_cast<const nodes::VolatileDecl&>(node);
+                if(wrapper.var)
+                {
+                    Check_Global_Var(*wrapper.var);
+                }
+                break;
+            }
+
+            case vysionc::AstIds::CLASS_DECL:
+            case vysionc::AstIds::STRUCT_DECL:
+            case vysionc::AstIds::SEALED_DECL:
+            case vysionc::AstIds::PARTIAL_DECL:
+            {
+                const nodes::ClassDecl* decl = Resolver::As_Class(node);
+                Symbol* symbol = decl ? __Resolver.Symbol_Of(decl) : nullptr;
+                if(symbol)
+                {
+                    Check_Class(*symbol, *decl);
+                }
+                break;
+            }
+
+            case vysionc::AstIds::FUNC_DECL:
+                Check_Function(static_cast<const nodes::FuncDecl&>(node));
+                break;
+
+            case vysionc::AstIds::ASYNC_DECL:
+            {
+                const auto& wrapper = static_cast<const nodes::AsyncDecl&>(node);
+                if(wrapper.func)
+                {
+                    Check_Function(*wrapper.func);
+                }
+                break;
+            }
+
+            case vysionc::AstIds::STATEMENT:
+                Check_Global_Statement(static_cast<const nodes::ExprStatement&>(node));
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    void Checker::Check_Global_Var(const nodes::VarDecl& variable)
+    {
+        Check_Type(variable.type.get(), variable);
+        if(!variable.init)
+        {
+            return;
+        }
+
+        Global_Context saved = __Global;
+        __Global = Global_Context::Initializer;
+        Expr_Result value = Analyze_Expression(variable.init.get());
+        __Global = saved;
+
+        if(variable.type)
+        {
+            Check_Assignable(value.type, __Types.From_Type(*variable.type), *variable.init, variable.name);
+        }
+    }
+
+    void Checker::Check_Global_Statement(const nodes::ExprStatement& statement)
+    {
+        int before = __Non_Constant_Calls;
+        __Global = Global_Context::Statement;
+        Analyze_Expression(statement.value.get());
+        __Global = Global_Context::None;
+
+        // Se uma chamada não constante já foi reportada, esta é a violação.
+        if(__Non_Constant_Calls == before)
+        {
+            Error(DiagnosticKind::GLOBAL_SCOPE_VIOLATION, &statement, "",
+                  "Não é permitido executar expressões ou instruções no escopo global.");
+        }
+    }
+
+    void Checker::Check_Class(const Symbol& cls, const nodes::ClassDecl& decl)
+    {
+        if(!cls.body)
+        {
+            return;
+        }
+
+        __Classes.push_back(&cls);
+        __Resolver.Enter(cls.body);
+        __Validator.Validate_Class(cls);
+
+        if(decl.body)
+        {
+            for(const auto& member : decl.body->members)
+            {
+                if(!member || member->id != vysionc::AstIds::CLASS_MEMBER)
+                {
+                    continue;
+                }
+
+                const auto& class_member = static_cast<const nodes::ClassMember&>(*member);
+                if(!class_member.member)
+                {
+                    continue;
+                }
+
+                const nodes::node& inner = *class_member.member;
+                switch(inner.id)
+                {
+                    case vysionc::AstIds::FUNC_DECL:
+                        Check_Function(static_cast<const nodes::FuncDecl&>(inner));
+                        break;
+
+                    case vysionc::AstIds::CONSTRUCTOR_DECL:
+                    {
+                        const auto& constructor = static_cast<const nodes::ConstructorDecl&>(inner);
+                        Function_Context context;
+                        context.kind = Function_Kind::Constructor;
+                        context.name = cls.name;
+                        Check_Callable(constructor.params, constructor.body.get(), nullptr, context, inner);
+                        break;
+                    }
+
+                    case vysionc::AstIds::DESTRUCTOR_DECL:
+                    {
+                        static const std::vector<std::unique_ptr<nodes::item>> no_parameters;
+                        const auto& destructor = static_cast<const nodes::DestructorDecl&>(inner);
+                        Function_Context context;
+                        context.kind = Function_Kind::Destructor;
+                        context.name = "~" + cls.name;
+                        Check_Callable(no_parameters, destructor.body.get(), nullptr, context, inner);
+                        break;
+                    }
+
+                    case vysionc::AstIds::FIELD_DECL:
+                    {
+                        const auto& field = static_cast<const nodes::FieldDecl&>(inner);
+                        Check_Type(field.type.get(), inner);
+                        if(field.init)
+                        {
+                            Function_Context context;
+                            context.kind = Function_Kind::Initializer;
+                            context.name = field.name;
+                            __Functions.push_back(context);
+                            Expr_Result value = Analyze_Expression(field.init.get());
+                            __Functions.pop_back();
+                            if(field.type)
+                            {
+                                Check_Assignable(value.type, __Types.From_Type(*field.type), *field.init, field.name);
+                            }
+                        }
+                        break;
+                    }
+
+                    case vysionc::AstIds::PROPERTY_DECL:
+                        Check_Type(static_cast<const nodes::PropertyDecl&>(inner).type.get(), inner);
+                        break;
+
+                    case vysionc::AstIds::STATIC_CLASS_DECL:
+                    {
+                        const auto& nested = static_cast<const nodes::StaticClassDecl&>(inner);
+                        Symbol* symbol = nested.cls ? __Resolver.Symbol_Of(nested.cls.get()) : nullptr;
+                        if(symbol)
+                        {
+                            Check_Class(*symbol, *nested.cls);
+                        }
+                        break;
+                    }
+
+                    default:
+                        break;
+                }
+            }
+        }
+
+        __Resolver.Leave();
+        __Classes.pop_back();
+    }
+
+    void Checker::Check_Function(const nodes::FuncDecl& function)
+    {
+        Function_Context context;
+        context.kind = Function_Kind::Function;
+        context.name = function.name;
+        context.is_static = function.is_static;
+
+        if(function.return_type)
+        {
+            context.return_type = __Types.From_Type(*function.return_type);
+            context.returns_void = context.return_type.Is_Void();
+        }
+        else
+        {
+            context.returns_void = true;
+        }
+
+        Check_Callable(function.params, function.body.get(), function.return_type.get(), context, function);
+    }
+
+    void Checker::Check_Callable(const std::vector<std::unique_ptr<nodes::item>>& params, const nodes::Block* body,
+                                 const nodes::Type* return_type, Function_Context context, const nodes::node& origin)
+    {
+        Global_Context saved = __Global;
+        __Global = Global_Context::None;
+
+        Check_Type(return_type, origin);
+        __Resolver.Enter(__Resolver.Create_Scope(ScopeKind::Function, __Resolver.Current()));
+
+        for(const auto& parameter : params)
+        {
+            if(!parameter)
+            {
+                continue;
+            }
+            Check_Type(parameter->t.get(), *parameter);
+            if(parameter->default_value)
+            {
+                Analyze_Expression(parameter->default_value.get());
+            }
+            __Resolver.Declare_Local(parameter->name, vysionc::AstIds::PARAMETER, *parameter, parameter->t.get());
+        }
+
+        __Functions.push_back(context);
+        if(body)
+        {
+            Check_Block(*body, false);
+        }
+        bool has_return = __Functions.back().has_return;
+        __Functions.pop_back();
+
+        if(context.kind == Function_Kind::Function && body && !has_return &&
+           !context.returns_void && !context.return_type.is_unknown)
+        {
+            Error(DiagnosticKind::INVALID_RETURN, &origin, context.name,
+                  "A função '" + context.name + "' deve retornar '" + __Types.To_String(context.return_type) +
+                  "', mas não possui instrução return.");
+        }
+
+        __Resolver.Leave();
+        __Global = saved;
+    }
+
+    void Checker::Check_Local_Var(const nodes::VarDecl& variable)
+    {
+        Check_Type(variable.type.get(), variable);
+        if(variable.init)
+        {
+            Expr_Result value = Analyze_Expression(variable.init.get());
+            if(variable.type)
+            {
+                Check_Assignable(value.type, __Types.From_Type(*variable.type), *variable.init, variable.name);
+            }
+        }
+        // Declarada após a análise do inicializador: 'int x = x;' não se auto-referencia.
+        __Resolver.Declare_Local(variable.name, vysionc::AstIds::VAR_DECL, variable, variable.type.get());
+    }
+
+    void Checker::Check_Type(const nodes::Type* type, const nodes::node& origin)
+    {
+        if(!type)
+        {
+            return;
+        }
+
+        if(type->name && !__Resolver.Find_Type(type->name->Names, __Resolver.Current()))
+        {
+            std::string name = Resolver::Join(type->name->Names);
+            Error(DiagnosticKind::UNDECLARED_IDENTIFIER, &origin, name,
+                  "O tipo '" + name + "' não foi declarado.");
+        }
+
+        for(const auto& argument : type->args)
+        {
+            Check_Type(argument.get(), origin);
+        }
+    }
+
+    void Checker::Check_Block(const nodes::Block& block, bool own_scope)
+    {
+        if(own_scope)
+        {
+            __Resolver.Enter(__Resolver.Create_Scope(ScopeKind::Block, __Resolver.Current()));
+        }
+
+        for(const auto& statement : block.statements)
+        {
+            if(statement)
+            {
+                Check_Statement(*statement);
+            }
+        }
+
+        if(own_scope)
+        {
+            __Resolver.Leave();
+        }
+    }
+
+    void Checker::Check_Statement(const nodes::node& statement)
+    {
+        switch(statement.id)
+        {
+            case vysionc::AstIds::BLOCK:
+                Check_Block(static_cast<const nodes::Block&>(statement), true);
+                break;
+
+            case vysionc::AstIds::STATEMENT:
+            {
+                const auto& expression = static_cast<const nodes::ExprStatement&>(statement);
+                if(expression.value && expression.value->id == vysionc::AstIds::VAR_DECL)
+                {
+                    Check_Local_Var(static_cast<const nodes::VarDecl&>(*expression.value));
+                }
+                else
+                {
+                    Analyze_Expression(expression.value.get());
+                }
+                break;
+            }
+
+            case vysionc::AstIds::IF_STATEMENT:
+            case vysionc::AstIds::IF_CONST_STATEMENT:
+            {
+                const auto& branch = static_cast<const nodes::IfStatement&>(statement);
+                for(std::size_t i = 0; i < branch.conds.size(); ++i)
+                {
+                    Check_Condition(branch.conds[i].get());
+                    if(i < branch.bodies.size() && branch.bodies[i])
+                    {
+                        Check_Block(*branch.bodies[i], true);
+                    }
+                }
+                if(branch.else_body)
+                {
+                    Check_Block(*branch.else_body, true);
+                }
+                break;
+            }
+
+            case vysionc::AstIds::WHILE_STATEMENT:
+            {
+                const auto& loop = static_cast<const nodes::WhileStatement&>(statement);
+                Check_Condition(loop.cond.get());
+                Adjust_Depth(true, 1);
+                if(loop.body)
+                {
+                    Check_Block(*loop.body, true);
+                }
+                Adjust_Depth(true, -1);
+                break;
+            }
+
+            case vysionc::AstIds::FOR_STATEMENT:
+            {
+                const auto& loop = static_cast<const nodes::ForStatement&>(statement);
+                Analyze_Expression(loop.iterated.get());
+                Analyze_Expression(loop.iterable.get());
+
+                __Resolver.Enter(__Resolver.Create_Scope(ScopeKind::Block, __Resolver.Current()));
+                if(loop.var_type)
+                {
+                    Check_Type(loop.var_type.get(), statement);
+                }
+                if(!loop.var_name.empty())
+                {
+                    __Resolver.Declare_Local(loop.var_name, vysionc::AstIds::VAR_DECL, statement,
+                                             loop.var_type.get());
+                }
+                Adjust_Depth(true, 1);
+                if(loop.body)
+                {
+                    Check_Block(*loop.body, true);
+                }
+                Adjust_Depth(true, -1);
+                __Resolver.Leave();
+                break;
+            }
+
+            case vysionc::AstIds::MATCH_STATEMENT:
+            {
+                const auto& match = static_cast<const nodes::MatchStatement&>(statement);
+                Analyze_Expression(match.subject.get());
+                for(const auto& match_case : match.cases)
+                {
+                    if(!match_case)
+                    {
+                        continue;
+                    }
+                    Analyze_Expression(match_case->value.get());
+                    Adjust_Depth(false, 1);
+                    if(match_case->body)
+                    {
+                        Check_Block(*match_case->body, true);
+                    }
+                    Adjust_Depth(false, -1);
+                }
+                break;
+            }
+
+            case vysionc::AstIds::RETURN_STATEMENT:
+                Check_Return(static_cast<const nodes::ReturnStatement&>(statement));
+                break;
+
+            case vysionc::AstIds::YIELD_STATEMENT:
+                Analyze_Expression(static_cast<const nodes::YieldStatement&>(statement).value.get());
+                break;
+
+            case vysionc::AstIds::BREAK_STATEMENT:
+                Check_Jump(statement, true);
+                break;
+
+            case vysionc::AstIds::CONTINUE_STATEMENT:
+                Check_Jump(statement, false);
+                break;
+
+            case vysionc::AstIds::SYNC_STATEMENT:
+            {
+                const auto& sync = static_cast<const nodes::SyncStatement&>(statement);
+                if(sync.inner && sync.inner->id == vysionc::AstIds::VAR_DECL)
+                {
+                    Check_Local_Var(static_cast<const nodes::VarDecl&>(*sync.inner));
+                }
+                else
+                {
+                    Analyze_Expression(sync.inner.get());
+                }
+                break;
+            }
+
+            default:
+                break;
+        }
+    }
+
+    void Checker::Check_Return(const nodes::ReturnStatement& statement)
+    {
+        Function_Context* function = Current_Function();
+        if(!function)
+        {
+            Error(DiagnosticKind::INVALID_RETURN, &statement, "return",
+                  "A instrução 'return' só pode aparecer dentro de uma função.");
+            Analyze_Expression(statement.value.get());
+            return;
+        }
+
+        // Copia os dados necessários antes de analisar a expressão: uma lambda
+        // pode alterar a pilha de contextos e invalidar o ponteiro.
+        Function_Kind kind = function->kind;
+        bool returns_void = function->returns_void;
+        TypeInfo expected = function->return_type;
+        std::string name = function->name;
+        function->has_return = true;
+
+        if(!statement.value)
+        {
+            if(kind == Function_Kind::Function && !returns_void && !expected.is_unknown)
+            {
+                Error(DiagnosticKind::INVALID_RETURN, &statement, name,
+                      "A função '" + name + "' deve retornar '" + __Types.To_String(expected) +
+                      "', mas a instrução return não possui valor.");
+            }
+            return;
+        }
+
+        Expr_Result value = Analyze_Expression(statement.value.get());
+        switch(kind)
+        {
+            case Function_Kind::Function:
+                if(returns_void)
+                {
+                    Error(DiagnosticKind::INVALID_RETURN, &statement, name,
+                          "A função '" + name + "' é void e não pode retornar valor.");
+                }
+                else
+                {
+                    Check_Assignable(value.type, expected, *statement.value, name);
+                }
+                break;
+
+            case Function_Kind::Constructor:
+            case Function_Kind::Destructor:
+            case Function_Kind::Initializer:
+                Error(DiagnosticKind::INVALID_RETURN, &statement, name,
+                      "Este tipo de construção não pode retornar valor.");
+                break;
+
+            case Function_Kind::Lambda:
+                break;
+        }
+    }
+
+    void Checker::Check_Jump(const nodes::node& statement, bool is_break)
+    {
+        Function_Context* function = Current_Function();
+        bool valid = function && (is_break ? (function->loop_depth > 0 || function->match_depth > 0)
+                                           : function->loop_depth > 0);
+        if(!valid)
+        {
+            Error(DiagnosticKind::INVALID_JUMP, &statement, is_break ? "break" : "continue",
+                  is_break ? "'break' só pode aparecer dentro de laço ou match."
+                           : "'continue' só pode aparecer dentro de laço.");
+        }
+    }
+
+    void Checker::Check_Condition(const nodes::Expr* condition)
+    {
+        if(!condition)
+        {
+            return;
+        }
+
+        Expr_Result result = Analyze_Expression(condition);
+        const TypeInfo& type = result.type;
+        if(type.is_unknown || type.is_null || type.Is_Boolean() || type.Is_Numeric() || type.Is_Pointer())
+        {
+            return;
+        }
+
+        Error(DiagnosticKind::TYPE_MISMATCH, condition, "",
+              "A condição deve ser booleana ou numérica, mas é '" + __Types.To_String(type) + "'.");
+    }
+
+    void Checker::Adjust_Depth(bool is_loop, int delta)
+    {
+        Function_Context* function = Current_Function();
+        if(!function)
+        {
+            return;
+        }
+        if(is_loop)
+        {
+            function->loop_depth += delta;
+        }
+        else
+        {
+            function->match_depth += delta;
+        }
+    }
+
+    void Checker::Check_Assignable(const TypeInfo& from, const TypeInfo& to, const nodes::node& origin,
+                                   const std::string& element)
+    {
+        switch(__Types.Convert(from, to))
+        {
+            case Conversion::Narrowing:
+                __Diagnostics.Report(Severity::Warning, DiagnosticKind::NARROWING_CONVERSION, &origin, element,
+                                     "Conversão de '" + __Types.To_String(from) + "' para '" +
+                                     __Types.To_String(to) + "' pode causar perda de precisão.");
+                break;
+
+            case Conversion::Incompatible:
+                Error(DiagnosticKind::TYPE_MISMATCH, &origin, element,
+                      "O tipo '" + __Types.To_String(from) + "' é incompatível com o tipo esperado '" +
+                      __Types.To_String(to) + "'.");
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    Expr_Result Checker::Analyze_Expression(const nodes::node* expression)
+    {
+        Expr_Result result;
+        if(!expression)
+        {
+            return result;
+        }
+
+        switch(expression->id)
+        {
+            case vysionc::AstIds::VALUE_EXPR:
+                return Analyze_Value(static_cast<const nodes::ValueExpr&>(*expression), *expression);
+
+            case vysionc::AstIds::INTEGER_LITERAL:
+                result.type = TypeInfo::Primitive(LexerIds::INT);
+                result.is_rvalue = true;
+                break;
+
+            case vysionc::AstIds::FLOAT_LITERAL:
+                result.type = TypeInfo::Primitive(LexerIds::DOUBLE);
+                result.is_rvalue = true;
+                break;
+
+            case vysionc::AstIds::CHARACTER_LITERAL:
+                result.type = TypeInfo::Primitive(LexerIds::CHAR);
+                result.is_rvalue = true;
+                break;
+
+            case vysionc::AstIds::BOOLEAN_LITERAL:
+                result.type = TypeInfo::Primitive(LexerIds::BOOLEAN);
+                result.is_rvalue = true;
+                break;
+
+            case vysionc::AstIds::NULL_LITERAL:
+                result.type = TypeInfo::Null();
+                result.is_rvalue = true;
+                break;
+
+            case vysionc::AstIds::STRING_LITERAL:
+            case vysionc::AstIds::FORMAT_LITERAL:
+                result.is_rvalue = true;
+                break;
+
+            case vysionc::AstIds::ASSIGNMENT_EXPR:
+                return Analyze_Assignment(static_cast<const nodes::AssignmentExpr&>(*expression));
+
+            case vysionc::AstIds::BINARY_EXPR:
+                return Analyze_Binary(static_cast<const nodes::Binary&>(*expression));
+
+            case vysionc::AstIds::UNARY_EXPR:
+                return Analyze_Unary(static_cast<const nodes::UnaryExpr&>(*expression));
+
+            case vysionc::AstIds::POSTFIX_EXPR:
+                return Analyze_Postfix(static_cast<const nodes::PostfixExpr&>(*expression));
+
+            case vysionc::AstIds::PRIMARY_EXPR:
+                return Analyze_Expression(static_cast<const nodes::PrimaryExpr&>(*expression).value.get());
+
+            case vysionc::AstIds::LAMBDA_EXPR:
+                return Analyze_Lambda(static_cast<const nodes::LambdaExpr&>(*expression));
+
+            default:
+                return Analyze_Special(*expression);
+        }
+        return result;
+    }
+
+    Expr_Result Checker::Analyze_Special(const nodes::node& expression)
+    {
+        Expr_Result result;
+        switch(expression.id)
+        {
+            case vysionc::AstIds::NEW_EXPR:
+            {
+                const auto& created = static_cast<const nodes::NewExpr&>(expression);
+                Check_Type(created.type.get(), expression);
+                for(const auto& argument : created.args)
+                {
+                    Analyze_Expression(argument.get());
+                }
+                Analyze_Expression(created.size.get());
+                if(created.type)
+                {
+                    result.type = __Types.From_Type(*created.type);
+                }
+                result.is_rvalue = true;
+                break;
+            }
+
+            case vysionc::AstIds::TUPLE_EXPR:
+            {
+                const auto& tuple = static_cast<const nodes::TupleExpr&>(expression);
+                for(const auto& item : tuple.items)
+                {
+                    Analyze_Expression(item.get());
+                }
+                result.is_rvalue = true;
+                break;
+            }
+
+            case vysionc::AstIds::CAST_EXPR:
+            {
+                const auto& cast = static_cast<const nodes::CastExpr&>(expression);
+                Check_Type(cast.target.get(), expression);
+                Analyze_Expression(cast.operand.get());
+                if(cast.target)
+                {
+                    result.type = __Types.From_Type(*cast.target);
+                }
+                result.is_rvalue = true;
+                break;
+            }
+
+            case vysionc::AstIds::TYPEID_EXPR:
+            {
+                const auto& typeid_expr = static_cast<const nodes::TypeidExpr&>(expression);
+                Check_Type(typeid_expr.type.get(), expression);
+                Analyze_Expression(typeid_expr.expr.get());
+                result.is_rvalue = true;
+                break;
+            }
+
+            case vysionc::AstIds::UNIONID_EXPR:
+                Analyze_Expression(static_cast<const nodes::UnionidExpr&>(expression).operand.get());
+                result.is_rvalue = true;
+                break;
+
+            case vysionc::AstIds::SIZEOF_EXPR:
+            {
+                const auto& sizeof_expr = static_cast<const nodes::SizeofExpr&>(expression);
+                Check_Type(sizeof_expr.type.get(), expression);
+                Analyze_Expression(sizeof_expr.expr.get());
+                result.is_rvalue = true;
+                break;
+            }
+
+            case vysionc::AstIds::PROMISE_EXPR:
+                Check_Type(static_cast<const nodes::PromiseExpr&>(expression).type.get(), expression);
+                result.is_rvalue = true;
+                break;
+
+            case vysionc::AstIds::AWAIT_EXPR:
+                Analyze_Expression(static_cast<const nodes::AwaitExpr&>(expression).operand.get());
+                result.is_rvalue = true;
+                break;
+
+            default:
+                break;
+        }
+        return result;
+    }
+
+    Expr_Result Checker::Analyze_Value(const nodes::ValueExpr& value, const nodes::node& origin)
+    {
+        Expr_Result result;
+
+        if(value.value == "this" || value.value == "base")
+        {
+            if(__Classes.empty() || In_Static_Context())
+            {
+                Error(DiagnosticKind::INVALID_CONTEXT, &origin, value.value,
+                      "'" + value.value + "' não pode ser usado fora de método de instância.");
+                return result;
+            }
+            if(value.value == "this")
+            {
+                result.type = TypeInfo::Class(__Classes.back());
+            }
+            result.is_rvalue = true;
+            return result;
+        }
+
+        std::vector<std::string> names = Split_Path(value.value);
+        std::vector<Symbol*> symbols;
+        const Scope* scope = nullptr;
+
+        if(names.size() == 1)
+        {
+            Lookup found = __Resolver.Find(names[0], __Resolver.Current());
+            symbols = found.symbols;
+            scope = found.scope;
+        }
+        else
+        {
+            symbols = __Resolver.Resolve_Path(names, __Resolver.Current());
+        }
+
+        if(symbols.empty())
+        {
+            std::string name = Resolver::Join(names);
+            Error(DiagnosticKind::UNDECLARED_IDENTIFIER, &origin, name,
+                  "O identificador '" + name + "' não foi declarado.");
+            return result;
+        }
+
+        // Métodos de instância não podem ser usados a partir de método static.
+        if(scope && scope->kind == ScopeKind::Class && !__Classes.empty() && In_Static_Context())
+        {
+            bool only_instance = std::all_of(symbols.begin(), symbols.end(), [](const Symbol* symbol) {
+                return symbol->Is_Function() && !symbol->is_static;
+            });
+            if(only_instance)
+            {
+                Error(DiagnosticKind::INVALID_CONTEXT, &origin, names[0],
+                      "O membro de instância '" + names[0] + "' não pode ser acessado em contexto static.");
+            }
+        }
+
+        result.symbols = symbols;
+        if(symbols.size() == 1)
+        {
+            result.type = __Types.From_Symbol(*symbols[0]);
+        }
+        result.is_rvalue = !std::any_of(symbols.begin(), symbols.end(), [](const Symbol* symbol) {
+            return symbol->Is_Variable();
+        });
+        return result;
+    }
+
+    Expr_Result Checker::Analyze_Assignment(const nodes::AssignmentExpr& expression)
+    {
+        Expr_Result target = Analyze_Expression(expression.target.get());
+        Expr_Result value = Analyze_Expression(expression.value.get());
+        std::string element = Name_Of(target);
+
+        if(target.is_rvalue)
+        {
+            Error(DiagnosticKind::INVALID_ASSIGNMENT, expression.target.get(), element,
+                  "A expressão à esquerda da atribuição não pode ser modificada.");
+        }
+        else if(target.type.is_const)
+        {
+            Error(DiagnosticKind::INVALID_ASSIGNMENT, expression.target.get(), element,
+                  "'" + element + "' é const e não pode ser modificado.");
+        }
+        else if(expression.op == LexerIds::OP_ASSIGN && expression.value)
+        {
+            Check_Assignable(value.type, target.type, *expression.value, element);
+        }
+
+        Expr_Result result;
+        result.type = target.type;
+        result.is_rvalue = true;
+        return result;
+    }
+
+    Expr_Result Checker::Analyze_Binary(const nodes::Binary& expression)
+    {
+        Expr_Result result;
+        if(expression.operands.empty())
+        {
+            return result;
+        }
+
+        TypeInfo accumulated = Analyze_Expression(expression.operands[0].get()).type;
+        for(std::size_t i = 1; i < expression.operands.size(); ++i)
+        {
+            LexerIds op = (i - 1 < expression.ops.size()) ? expression.ops[i - 1] : LexerIds::UNKNOWN;
+            Expr_Result operand = Analyze_Expression(expression.operands[i].get());
+
+            bool valid = true;
+            TypeInfo next = __Types.Binary(accumulated, operand.type, op, valid);
+            if(!valid)
+            {
+                Error(DiagnosticKind::TYPE_MISMATCH, &expression, Operator_Name(op),
+                      "O operador '" + std::string(Operator_Name(op)) + "' não é aplicável entre '" +
+                      __Types.To_String(accumulated) + "' e '" + __Types.To_String(operand.type) + "'.");
+            }
+            accumulated = next;
+        }
+
+        result.type = accumulated;
+        result.is_rvalue = true;
+        return result;
+    }
+
+    Expr_Result Checker::Analyze_Unary(const nodes::UnaryExpr& expression)
+    {
+        Expr_Result operand = Analyze_Expression(expression.operand.get());
+        std::string element = Name_Of(operand);
+
+        bool is_increment = expression.op == LexerIds::OP_INCREMENT || expression.op == LexerIds::OP_DECREMENT;
+        if(is_increment)
+        {
+            if(operand.is_rvalue)
+            {
+                Error(DiagnosticKind::INVALID_ASSIGNMENT, &expression, element,
+                      "O operando de '" + std::string(Operator_Name(expression.op)) + "' não pode ser modificado.");
+            }
+            else if(operand.type.is_const)
+            {
+                Error(DiagnosticKind::INVALID_ASSIGNMENT, &expression, element,
+                      "'" + element + "' é const e não pode ser modificado.");
+            }
+        }
+
+        bool valid = true;
+        TypeInfo type = __Types.Unary(operand.type, expression.op, valid);
+        if(!valid)
+        {
+            Error(DiagnosticKind::TYPE_MISMATCH, &expression, Operator_Name(expression.op),
+                  "O operador '" + std::string(Operator_Name(expression.op)) + "' não é aplicável a '" +
+                  __Types.To_String(operand.type) + "'.");
+        }
+
+        Expr_Result result;
+        result.type = type;
+        result.is_rvalue = true;
+        return result;
+    }
+
+    Expr_Result Checker::Analyze_Postfix(const nodes::PostfixExpr& expression)
+    {
+        Expr_Result current = Analyze_Expression(expression.primary.get());
+
+        for(const auto& part : expression.parts)
+        {
+            if(!part)
+            {
+                continue;
+            }
+
+            switch(part->id)
+            {
+                case vysionc::AstIds::CALL_EXPR:
+                {
+                    const auto& call = static_cast<const nodes::CallExpr&>(*part);
+                    std::vector<Expr_Result> arguments;
+                    for(const auto& argument : call.args)
+                    {
+                        arguments.push_back(Analyze_Expression(argument.get()));
+                    }
+                    current = Analyze_Call(call, current, arguments);
+                    break;
+                }
+
+                case vysionc::AstIds::INDEX_EXPR:
+                {
+                    const auto& index = static_cast<const nodes::IndexExpr&>(*part);
+                    Analyze_Expression(index.index.get());
+                    Expr_Result element;
+                    if(!current.type.is_unknown && current.type.arrays > 0)
+                    {
+                        element.type = current.type;
+                        element.type.arrays -= 1;
+                    }
+                    current = element;
+                    break;
+                }
+
+                case vysionc::AstIds::MEMBER_EXPR:
+                    current = Analyze_Member(static_cast<const nodes::MemberExpr&>(*part), current);
+                    break;
+
+                default:
+                    current = Expr_Result{};
+                    break;
+            }
+        }
+
+        return current;
+    }
+
+    Expr_Result Checker::Analyze_Call(const nodes::CallExpr& call, const Expr_Result& callee,
+                                      const std::vector<Expr_Result>& arguments)
+    {
+        Expr_Result result;
+        if(callee.symbols.empty())
+        {
+            return result;   // callee desconhecido: a causa já foi reportada
+        }
+
+        // Construção de objeto: o nome referencia uma classe.
+        bool only_types = std::all_of(callee.symbols.begin(), callee.symbols.end(), [](const Symbol* symbol) {
+            return symbol->Is_Type();
+        });
+        if(only_types)
+        {
+            result.type = TypeInfo::Class(callee.symbols[0]);
+            result.is_rvalue = true;
+            return result;
+        }
+
+        std::vector<Symbol*> functions;
+        for(Symbol* symbol : callee.symbols)
+        {
+            if(symbol->Is_Function())
+            {
+                functions.push_back(symbol);
+            }
+        }
+
+        // Variáveis podem guardar lambdas; o tipo não é conhecido aqui.
+        if(functions.empty())
+        {
+            bool only_variables = std::all_of(callee.symbols.begin(), callee.symbols.end(), [](const Symbol* symbol) {
+                return symbol->Is_Variable();
+            });
+            if(!only_variables)
+            {
+                std::string name = Name_Of(callee);
+                Error(DiagnosticKind::NOT_CALLABLE, &call, name,
+                      "'" + name + "' não é uma função e não pode ser chamado.");
+            }
+            result.is_rvalue = true;
+            return result;
+        }
+
+        std::string name = functions[0]->name;
+
+        // Escopo global: somente chamadas constantes são permitidas.
+        if(__Global != Global_Context::None)
+        {
+            bool constant = std::any_of(functions.begin(), functions.end(), [](const Symbol* symbol) {
+                return symbol->is_constant;
+            });
+            if(!constant)
+            {
+                ++__Non_Constant_Calls;
+                if(__Global == Global_Context::Initializer)
+                {
+                    Error(DiagnosticKind::GLOBAL_INIT_NON_CONSTANT_CALL, &call, name,
+                          "A chamada não constante de '" + name +
+                          "' não é permitida na inicialização de variável global.");
+                }
+                else
+                {
+                    Error(DiagnosticKind::GLOBAL_NON_CONSTANT_CALL, &call, name,
+                          "A chamada não constante de '" + name + "' não é permitida no escopo global.");
+                }
+            }
+        }
+
+        std::vector<Symbol*> matching;
+        for(Symbol* function : functions)
+        {
+            const nodes::FuncDecl* declaration = function->Function();
+            if(declaration && Accepts_Arity(*declaration, arguments.size()))
+            {
+                matching.push_back(function);
+            }
+        }
+
+        if(matching.empty())
+        {
+            Error(DiagnosticKind::INVALID_ARGUMENTS, &call, name,
+                  "Nenhuma sobrecarga de '" + name + "' aceita " + std::to_string(arguments.size()) +
+                  " argumento(s).");
+            return result;
+        }
+
+        if(matching.size() == 1)
+        {
+            const nodes::FuncDecl* declaration = matching[0]->Function();
+            std::size_t count = std::min(declaration->params.size(), arguments.size());
+            for(std::size_t i = 0; i < count; ++i)
+            {
+                const auto& parameter = declaration->params[i];
+                if(!parameter || parameter->is_varg || !parameter->t)
+                {
+                    break;
+                }
+                if(i < call.args.size() && call.args[i])
+                {
+                    Check_Assignable(arguments[i].type, __Types.From_Type(*parameter->t), *call.args[i],
+                                     parameter->name);
+                }
+            }
+
+            if(matching[0]->type)
+            {
+                result.type = __Types.From_Type(*matching[0]->type);
+            }
+        }
+
+        result.is_rvalue = true;
+        return result;
+    }
+
+    Expr_Result Checker::Analyze_Member(const nodes::MemberExpr& member, const Expr_Result& object)
+    {
+        Expr_Result result;
+
+        const Symbol* klass = nullptr;
+        if(object.symbols.size() == 1 && object.symbols[0]->Is_Type())
+        {
+            klass = object.symbols[0];
+        }
+        else if(!object.type.is_unknown && object.type.klass && object.type.arrays == 0)
+        {
+            klass = object.type.klass;
+        }
+
+        if(!klass)
+        {
+            return result;   // tipo desconhecido: não há como verificar o membro
+        }
+
+        std::vector<Symbol*> members = __Resolver.Find_Members(*klass, member.name);
+        if(members.empty())
+        {
+            Error(DiagnosticKind::UNDECLARED_MEMBER, &member, member.name,
+                  "O membro '" + member.name + "' não existe em '" + klass->name + "'.");
+            return result;
+        }
+
+        Symbol* first = members[0];
+        if(first->access == LexerIds::PRIVATE && !Inside_Class(first->owner))
+        {
+            std::string owner_name = first->owner ? first->owner->name : klass->name;
+            Error(DiagnosticKind::INVALID_MODIFIER, &member, member.name,
+                  "O membro '" + member.name + "' é privado de '" + owner_name + "'.");
+        }
+
+        result.symbols = members;
+        if(members.size() == 1)
+        {
+            result.type = __Types.From_Symbol(*first);
+            result.is_rvalue = !first->Is_Variable();
+        }
+        else
+        {
+            result.is_rvalue = true;
+        }
+        return result;
+    }
+
+    Expr_Result Checker::Analyze_Lambda(const nodes::LambdaExpr& lambda)
+    {
+        Function_Context context;
+        context.kind = Function_Kind::Lambda;
+        context.is_static = In_Static_Context();
+
+        Global_Context saved = __Global;
+        __Global = Global_Context::None;
+
+        __Resolver.Enter(__Resolver.Create_Scope(ScopeKind::Function, __Resolver.Current()));
+        for(const auto& parameter : lambda.params)
+        {
+            if(!parameter)
+            {
+                continue;
+            }
+            Check_Type(parameter->t.get(), *parameter);
+            __Resolver.Declare_Local(parameter->name, vysionc::AstIds::PARAMETER, *parameter, parameter->t.get());
+        }
+
+        __Functions.push_back(context);
+        if(lambda.body)
+        {
+            Check_Block(*lambda.body, false);
+        }
+        if(lambda.expr)
+        {
+            Analyze_Expression(lambda.expr.get());
+        }
+        __Functions.pop_back();
+
+        __Resolver.Leave();
+        __Global = saved;
+
+        Expr_Result result;
+        result.is_rvalue = true;
+        return result;
+    }
+
+    Function_Context* Checker::Current_Function()
+    {
+        return __Functions.empty() ? nullptr : &__Functions.back();
+    }
+
+    bool Checker::In_Static_Context() const
+    {
+        return __Functions.empty() || __Functions.back().is_static;
+    }
+
+    bool Checker::Inside_Class(const Symbol* owner) const
+    {
+        if(!owner)
+        {
+            return true;
+        }
+        return std::find(__Classes.begin(), __Classes.end(), owner) != __Classes.end();
+    }
+}

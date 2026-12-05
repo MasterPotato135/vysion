@@ -1,0 +1,115 @@
+#ifndef SEMA_CHECKER_HPP
+#define SEMA_CHECKER_HPP
+
+#include <sema/diagnostics.hpp>
+#include <sema/resolver.hpp>
+#include <sema/type_checker.hpp>
+#include <sema/validator.hpp>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace vysionc
+{
+    // Contexto do código que está sendo analisado no escopo global.
+    enum class Global_Context
+    {
+        None,
+        Initializer,   // inicialização de variável global
+        Statement      // expressão ou instrução isolada no escopo global
+    };
+
+    enum class Function_Kind
+    {
+        Function,
+        Lambda,
+        Constructor,
+        Destructor,
+        Initializer    // inicialização de campo
+    };
+
+    // Resultado da análise de uma expressão.
+    struct Expr_Result
+    {
+        TypeInfo type;
+        std::vector<Symbol*> symbols;   // entidades referenciadas (inclui sobrecargas)
+        bool is_rvalue = false;         // true quando não pode ser alvo de atribuição
+    };
+
+    struct Function_Context
+    {
+        Function_Kind kind = Function_Kind::Function;
+        std::string name;
+        bool is_static = false;
+        bool returns_void = false;
+        TypeInfo return_type;
+        bool has_return = false;
+        int loop_depth = 0;
+        int match_depth = 0;
+    };
+
+    // Percorre a AST, aplica as regras semânticas e registra diagnósticos.
+    // Não interrompe a análise ao encontrar um erro.
+    struct Checker
+    {
+        Checker(Resolver& resolver, Validator& validator, Diagnostics& diagnostics);
+
+        void Check_Program(const std::vector<std::unique_ptr<nodes::node>>& program);
+
+    protected:
+        Resolver& __Resolver;
+        Validator& __Validator;
+        Diagnostics& __Diagnostics;
+        TypeChecker __Types;
+
+        Global_Context __Global = Global_Context::None;
+        std::vector<Function_Context> __Functions;
+        std::vector<const Symbol*> __Classes;
+        int __Non_Constant_Calls = 0;
+
+        void Error(DiagnosticKind kind, const nodes::node* origin, const std::string& element,
+                   const std::string& message);
+
+        // Escopo global e declarações
+        void Check_Top_Level(const nodes::node& node);
+        void Check_Global_Var(const nodes::VarDecl& variable);
+        void Check_Global_Statement(const nodes::ExprStatement& statement);
+        void Check_Class(const Symbol& cls, const nodes::ClassDecl& decl);
+        void Check_Function(const nodes::FuncDecl& function);
+        void Check_Callable(const std::vector<std::unique_ptr<nodes::item>>& params, const nodes::Block* body,
+                            const nodes::Type* return_type, Function_Context context, const nodes::node& origin);
+        void Check_Local_Var(const nodes::VarDecl& variable);
+        void Check_Type(const nodes::Type* type, const nodes::node& origin);
+
+        // Instruções
+        void Check_Block(const nodes::Block& block, bool own_scope);
+        void Check_Statement(const nodes::node& statement);
+        void Check_Return(const nodes::ReturnStatement& statement);
+        void Check_Jump(const nodes::node& statement, bool is_break);
+        void Check_Condition(const nodes::Expr* condition);
+        void Adjust_Depth(bool is_loop, int delta);
+
+        // Tipos
+        void Check_Assignable(const TypeInfo& from, const TypeInfo& to, const nodes::node& origin,
+                              const std::string& element);
+
+        // Expressões
+        Expr_Result Analyze_Expression(const nodes::node* expression);
+        Expr_Result Analyze_Special(const nodes::node& expression);
+        Expr_Result Analyze_Value(const nodes::ValueExpr& value, const nodes::node& origin);
+        Expr_Result Analyze_Assignment(const nodes::AssignmentExpr& expression);
+        Expr_Result Analyze_Binary(const nodes::Binary& expression);
+        Expr_Result Analyze_Unary(const nodes::UnaryExpr& expression);
+        Expr_Result Analyze_Postfix(const nodes::PostfixExpr& expression);
+        Expr_Result Analyze_Call(const nodes::CallExpr& call, const Expr_Result& callee,
+                                 const std::vector<Expr_Result>& arguments);
+        Expr_Result Analyze_Member(const nodes::MemberExpr& member, const Expr_Result& object);
+        Expr_Result Analyze_Lambda(const nodes::LambdaExpr& lambda);
+
+        Function_Context* Current_Function();
+        bool In_Static_Context() const;
+        bool Inside_Class(const Symbol* owner) const;
+    };
+}
+
+#endif
