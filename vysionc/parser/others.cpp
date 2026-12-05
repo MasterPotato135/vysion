@@ -27,7 +27,7 @@ namespace vysionc
 
     void ParserDecls::GetNamespaceFront(const Tokens& T, int cursor, int& b, bool& sucess)
     {
-        //Name [:: Name ...]
+        //Name [. Name ...]
         //^
         sucess = false;
         if(!ParserStatement::Is(T, cursor, LexerIds::UNKNOWN))
@@ -36,7 +36,7 @@ namespace vysionc
         }
 
         int pos = cursor;
-        while(ParserStatement::Is(T, pos + 1, LexerIds::OP_SCOPE) && ParserStatement::Is(T, pos + 2, LexerIds::UNKNOWN))
+        while(ParserExpressions::IsMemberAccess(T, pos + 1) && ParserStatement::Is(T, pos + 2, LexerIds::UNKNOWN))
         {
             pos += 2;
         }
@@ -47,7 +47,7 @@ namespace vysionc
 
     void ParserDecls::GetNamespaceBack(const Tokens& T, int cursor, int& end, bool& sucess)
     {
-        //Name [:: Name ...]
+        //Name [. Name ...]
         //                ^
         sucess = false;
         if(!ParserStatement::Is(T, cursor, LexerIds::UNKNOWN))
@@ -56,7 +56,7 @@ namespace vysionc
         }
 
         int start = cursor;
-        while(ParserStatement::Is(T, start - 1, LexerIds::OP_SCOPE) && ParserStatement::Is(T, start - 2, LexerIds::UNKNOWN))
+        while(ParserExpressions::IsMemberAccess(T, start - 1) && ParserStatement::Is(T, start - 2, LexerIds::UNKNOWN))
         {
             start -= 2;
         }

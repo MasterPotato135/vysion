@@ -16,14 +16,8 @@ namespace vysionc
 {
     bool ParserDecls::FunctionBody(const Tokens& T, int cursor, int& endptr)
     {
-        //{ BLOCK }  |  ;
+        //{ BLOCK }
         //^
-        if(ParserStatement::Is(T, cursor, LexerIds::SEMICOLON))
-        {
-            endptr = cursor;
-            return true;
-        }
-
         return ParserDecls::Block(T, cursor, endptr);
     }
 
@@ -65,13 +59,8 @@ namespace vysionc
             }
             else if(!optional_seen)
             {
-                if(ParserStatement::Is(T, pos, LexerIds::MUT))
-                {
-                    pos++;
-                }
-
                 int name_end = -1;
-                if(!ParserStatement::ParseTypedName(*this, T, pos, name_end))
+                if(!ParserDecls::Parameter(T, pos, name_end))
                 {
                     return false;
                 }
@@ -172,32 +161,7 @@ namespace vysionc
     {
         //overload OP (ARGS) { BLOCK }
         //^
-        if(!ParserStatement::Is(T, cursor, LexerIds::OVERLOAD))
-        {
-            return false;
-        }
-
-        int op = cursor + 1;
-        bool op_ok = ParserStatement::Is(T, op, LexerIds::OP_ADD) || ParserStatement::Is(T, op, LexerIds::OP_SUB) ||
-                     ParserStatement::Is(T, op, LexerIds::OP_MUL) || ParserStatement::Is(T, op, LexerIds::OP_DIV) ||
-                     ParserStatement::Is(T, op, LexerIds::OP_MOD) ||
-                     ParserStatement::Is(T, op, LexerIds::OP_ADD_ASSIGN) || ParserStatement::Is(T, op, LexerIds::OP_SUB_ASSIGN) ||
-                     ParserStatement::Is(T, op, LexerIds::OP_MUL_ASSIGN) || ParserStatement::Is(T, op, LexerIds::OP_DIV_ASSIGN) ||
-                     ParserStatement::Is(T, op, LexerIds::OP_EQUAL) || ParserStatement::Is(T, op, LexerIds::OP_NOT_EQUAL) ||
-                     ParserStatement::Is(T, op, LexerIds::OP_LESS) || ParserStatement::Is(T, op, LexerIds::OP_GREATER) ||
-                     ParserStatement::Is(T, op, LexerIds::OP_LESS_EQUAL) || ParserStatement::Is(T, op, LexerIds::OP_GREATER_EQUAL);
-        if(!op_ok)
-        {
-            return false;
-        }
-
-        int args_end = -1;
-        if(!ParserDecls::FunctionArgs(T, op + 1, args_end))
-        {
-            return false;
-        }
-
-        return ParserDecls::FunctionBody(T, args_end + 1, endptr);
+        return ParserDecls::OperatorDecl(T, cursor, endptr);
     }
 
     bool ParserDecls::ConversionDecl(const Tokens& T, int cursor, int& endptr)

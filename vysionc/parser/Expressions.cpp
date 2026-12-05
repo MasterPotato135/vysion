@@ -24,8 +24,7 @@ namespace vysionc
     bool ParserExpressions::IsMemberAccess(const Tokens& T, int index)
     {
         return ParserStatement::Is(T, index, LexerIds::DOT) ||
-               ParserStatement::Is(T, index, LexerIds::OP_MEMBER_ACCESS) ||
-               ParserStatement::Is(T, index, LexerIds::OP_SCOPE);
+               ParserStatement::Is(T, index, LexerIds::OP_MEMBER_ACCESS);
     }
 
     bool ParserExpressions::IsBinaryOp(const Tokens& T, int index)

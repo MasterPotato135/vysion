@@ -756,12 +756,11 @@ namespace vysionc
             int name_end = -1;
             if(!ParserStatement::ParseTypedName(*this, T, pos, name_end))
             {
-                bool sucess = false;
-                ParserDecls::GetNamespaceFront(T, pos, name_end, sucess);
-                if(!sucess)
+                if(!ParserStatement::Is(T, pos, LexerIds::UNKNOWN))
                 {
                     return false;
                 }
+                name_end = pos;
             }
 
             int args_end = -1;

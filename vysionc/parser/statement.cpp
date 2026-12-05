@@ -131,15 +131,12 @@ namespace vysionc
             return false;
         }
 
-        bool sucess = false;
-        int name_end = -1;
-        parser.GetNamespaceFront(T, type_end + 1, name_end, sucess);
-        if(!sucess)
+        if(!ParserStatement::Is(T, type_end + 1, LexerIds::UNKNOWN))
         {
             return false;
         }
 
-        endptr = name_end;
+        endptr = type_end + 1;
         return true;
     }
 
