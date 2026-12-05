@@ -1,0 +1,35 @@
+
+#ifndef COMMENTS_H
+#define COMMENTS_H
+
+#include <string_view>
+#include <string>
+namespace vysionc 
+{
+    struct pre_comments
+    {
+
+    
+    protected:
+
+        std::string __Content;    
+        static constexpr std::string_view comment_symbol = "//";
+
+        static constexpr std::string_view blocks_comments_symbol_open = "/*";
+        static constexpr std::string_view blocks_comments_symbol_close = "*/";
+
+        
+    public:
+
+
+        void source(const std::string& content);
+        pre_comments(const std::string& content);
+        pre_comments();
+
+        std::string remove_comments() const;
+
+        virtual ~pre_comments();
+    };
+}
+
+#endif
