@@ -23,6 +23,7 @@ namespace vysionc
         struct VarDecl;
         struct FieldDecl;
         struct TypedefDecl;
+        struct ClassBody;
         struct Argument;
 
         struct node
@@ -34,7 +35,7 @@ namespace vysionc
 
         };
 
-        struct namespace_access
+        struct namespace_access : node
         {
             namespace_access();
             ~namespace_access();
@@ -279,6 +280,14 @@ namespace vysionc
 
         };
 
+        struct ExprStatement : Statement
+        {
+            ExprStatement();
+            ~ExprStatement();
+
+            std::unique_ptr<node> value;
+        };
+
         struct Block : Statement
         {
             Block();
@@ -392,6 +401,7 @@ namespace vysionc
             std::string name = "";
             LexerIds access = LexerIds::PUBLIC;
             std::unique_ptr<Expr> expr;
+            std::unique_ptr<node> member;
         };
 
         struct ClassDecl : node
@@ -408,6 +418,7 @@ namespace vysionc
             std::vector<std::unique_ptr<FuncDecl>> funcs;
             std::vector<std::unique_ptr<ClassMember>> members;
             std::vector<std::unique_ptr<ClassDecl>> Class;
+            std::unique_ptr<ClassBody> body;
         };
 
         struct StructDecl : ClassDecl

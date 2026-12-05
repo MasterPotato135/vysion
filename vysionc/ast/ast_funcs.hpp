@@ -8,6 +8,12 @@
 #include <ast/ids.hpp>
 namespace vysionc
 {
+    template<typename T>
+    std::unique_ptr<T> Node_Cast(std::unique_ptr<nodes::node> n)
+    {
+        return std::unique_ptr<T>(static_cast<T*>(n.release()));
+    }
+
     struct Ast_func
     {
 

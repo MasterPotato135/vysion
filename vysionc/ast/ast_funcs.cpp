@@ -1,4 +1,4 @@
-#include <ast/ast_1.hpp>
+#include <ast/ast.hpp>
 #include <parser/parserTypes.hpp>
 
 namespace vysionc
@@ -116,7 +116,7 @@ namespace vysionc
         }
 
         auto access = std::make_unique<nodes::namespace_access>();
-        access->id = AstIds::NAMESPACE_ACCESS;
+        access->id = vysionc::AstIds::NAMESPACE_ACCESS;
         for(int pos = __Cursor; pos <= end; pos++)
         {
             if(__tokens[pos].id == LexerIds::UNKNOWN)
@@ -141,7 +141,7 @@ namespace vysionc
             if(ParserExpressions::IsLiteral(__tokens, __Cursor))
             {
                 auto literal = std::make_unique<nodes::Type>();
-                literal->id = AstIds::LITERAL;
+                literal->id = vysionc::AstIds::LITERAL;
                 literal->base = Current_Token().id;
                 Advance_Token();
                 args.push_back(std::move(literal));

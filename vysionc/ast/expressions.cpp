@@ -387,4 +387,530 @@ namespace vysionc
         }
         return literal;
     }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_Expression()
+    {
+        return Transform_AssignmentExpr();
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_ValueExpr()
+    {
+        if(!Check_Token(LexerIds::UNKNOWN))
+        {
+            return nullptr;
+        }
+
+        auto access = Read_Namespace_Access();
+        if(!access)
+        {
+            return nullptr;
+        }
+
+        auto value = std::make_unique<nodes::ValueExpr>();
+        value->id = vysionc::AstIds::VALUE_EXPR;
+        for(size_t i = 0; i < access->Names.size(); i++)
+        {
+            if(i > 0)
+            {
+                value->value += "::";
+            }
+            value->value += access->Names[i];
+        }
+        return value;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_AssignmentExpr()
+    {
+        int start = __Cursor;
+        auto target = Transform_BinaryExpr();
+        if(!target)
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+
+        if(!ParserExpressions::IsAssignOp(__tokens, __Cursor))
+        {
+            return target;
+        }
+
+        auto assign = std::make_unique<nodes::AssignmentExpr>();
+        assign->id = vysionc::AstIds::ASSIGNMENT_EXPR;
+        assign->op = Current_Token().id;
+        Advance_Token();
+        assign->target = Node_Cast<nodes::Expr>(std::move(target));
+
+        auto value = Transform_AssignmentExpr();
+        if(!value)
+        {
+            return nullptr;
+        }
+        assign->value = Node_Cast<nodes::Expr>(std::move(value));
+        return assign;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_BinaryExpr()
+    {
+        auto first = Transform_UnaryExpr();
+        if(!first)
+        {
+            return nullptr;
+        }
+
+        if(!ParserExpressions::IsBinaryOp(__tokens, __Cursor))
+        {
+            return first;
+        }
+
+        auto binary = std::make_unique<nodes::Binary>();
+        binary->id = vysionc::AstIds::BINARY_EXPR;
+        binary->operands.push_back(Node_Cast<nodes::Expr>(std::move(first)));
+
+        while(ParserExpressions::IsBinaryOp(__tokens, __Cursor))
+        {
+            binary->ops.push_back(Current_Token().id);
+            Advance_Token();
+
+            auto operand = Transform_UnaryExpr();
+            if(!operand)
+            {
+                return nullptr;
+            }
+            binary->operands.push_back(Node_Cast<nodes::Expr>(std::move(operand)));
+        }
+        return binary;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_UnaryExpr()
+    {
+        if(!ParserExpressions::IsUnaryOp(__tokens, __Cursor))
+        {
+            return Transform_PostfixExpr();
+        }
+
+        auto unary = std::make_unique<nodes::UnaryExpr>();
+        unary->id = vysionc::AstIds::UNARY_EXPR;
+        unary->op = Current_Token().id;
+        Advance_Token();
+
+        auto operand = Transform_UnaryExpr();
+        if(!operand)
+        {
+            return nullptr;
+        }
+        unary->operand = Node_Cast<nodes::Expr>(std::move(operand));
+        return unary;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_PostfixExpr()
+    {
+        auto primary = Transform_PrimaryExpr();
+        if(!primary)
+        {
+            return nullptr;
+        }
+
+        auto postfix = std::make_unique<nodes::PostfixExpr>();
+        postfix->id = vysionc::AstIds::POSTFIX_EXPR;
+        postfix->primary = Node_Cast<nodes::Expr>(std::move(primary));
+
+        while(true)
+        {
+            std::unique_ptr<nodes::node> part;
+            if(Check_Token(LexerIds::LEFT_PAREN))
+            {
+                part = Transform_CallExpr();
+            }
+            else if(Check_Token(LexerIds::LEFT_BRACKET))
+            {
+                part = Transform_IndexExpr();
+            }
+            else if(ParserExpressions::IsMemberAccess(__tokens, __Cursor))
+            {
+                part = Transform_MemberExpr();
+            }
+            else
+            {
+                break;
+            }
+
+            if(!part)
+            {
+                return nullptr;
+            }
+            postfix->parts.push_back(Node_Cast<nodes::Expr>(std::move(part)));
+        }
+
+        if(Check_Token(LexerIds::OP_INCREMENT) || Check_Token(LexerIds::OP_DECREMENT))
+        {
+            auto unary = std::make_unique<nodes::UnaryExpr>();
+            unary->id = vysionc::AstIds::UNARY_EXPR;
+            unary->op = Current_Token().id;
+            Advance_Token();
+            unary->operand = std::move(postfix);
+            return unary;
+        }
+
+        if(postfix->parts.empty())
+        {
+            return std::move(postfix->primary);
+        }
+        return postfix;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_PrimaryExpr()
+    {
+        int start = __Cursor;
+        auto primary = std::make_unique<nodes::PrimaryExpr>();
+        primary->id = vysionc::AstIds::PRIMARY_EXPR;
+
+        if(Check_Token(LexerIds::LEFT_PAREN))
+        {
+            primary->value = Transform_LambdaExpr();
+            if(!primary->value)
+            {
+                __Cursor = start;
+                primary->value = Transform_TupleExpr();
+            }
+            if(!primary->value)
+            {
+                __Cursor = start;
+                Advance_Token();
+                primary->value = Transform_Expression();
+                if(!primary->value || !Match_Token(LexerIds::RIGHT_PAREN))
+                {
+                    __Cursor = start;
+                    return nullptr;
+                }
+            }
+            return primary;
+        }
+
+        primary->value = Transform_Literal();
+        if(!primary->value)
+        {
+            primary->value = Transform_CastExpr();
+        }
+        if(!primary->value)
+        {
+            primary->value = Transform_TypeidExpr();
+        }
+        if(!primary->value)
+        {
+            primary->value = Transform_UnionidExpr();
+        }
+        if(!primary->value)
+        {
+            primary->value = Transform_SizeofExpr();
+        }
+        if(!primary->value)
+        {
+            primary->value = Transform_PromiseExpr();
+        }
+        if(!primary->value)
+        {
+            primary->value = Transform_AwaitExpr();
+        }
+        if(!primary->value)
+        {
+            primary->value = Transform_NewExpr();
+        }
+        if(!primary->value && (Check_Token(LexerIds::THIS) || Check_Token(LexerIds::BASE)))
+        {
+            auto self = std::make_unique<nodes::ValueExpr>();
+            self->id = vysionc::AstIds::VALUE_EXPR;
+            self->value = Current_Token().lex;
+            Advance_Token();
+            primary->value = std::move(self);
+        }
+        if(!primary->value)
+        {
+            primary->value = Transform_ValueExpr();
+        }
+        if(!primary->value)
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        return primary;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_CallExpr()
+    {
+        if(!Match_Token(LexerIds::LEFT_PAREN))
+        {
+            return nullptr;
+        }
+
+        auto call = std::make_unique<nodes::CallExpr>();
+        call->id = vysionc::AstIds::CALL_EXPR;
+        while(Has_Token() && !Check_Token(LexerIds::RIGHT_PAREN))
+        {
+            auto arg = Transform_Expression();
+            if(!arg)
+            {
+                return nullptr;
+            }
+            call->args.push_back(Node_Cast<nodes::Expr>(std::move(arg)));
+
+            if(!Match_Token(LexerIds::COMMA))
+            {
+                break;
+            }
+        }
+
+        if(!Match_Token(LexerIds::RIGHT_PAREN))
+        {
+            return nullptr;
+        }
+        return call;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_MemberExpr()
+    {
+        if(!ParserExpressions::IsMemberAccess(__tokens, __Cursor))
+        {
+            return nullptr;
+        }
+
+        Advance_Token();
+        if(!Check_Token(LexerIds::UNKNOWN))
+        {
+            return nullptr;
+        }
+
+        auto member = std::make_unique<nodes::MemberExpr>();
+        member->id = vysionc::AstIds::MEMBER_EXPR;
+        member->name = Current_Token().lex;
+        Advance_Token();
+        return member;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_IndexExpr()
+    {
+        if(!Match_Token(LexerIds::LEFT_BRACKET))
+        {
+            return nullptr;
+        }
+
+        auto index = std::make_unique<nodes::IndexExpr>();
+        index->id = vysionc::AstIds::INDEX_EXPR;
+        auto value = Transform_Expression();
+        if(!value || !Match_Token(LexerIds::RIGHT_BRACKET))
+        {
+            return nullptr;
+        }
+        index->index = Node_Cast<nodes::Expr>(std::move(value));
+        return index;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_NewExpr()
+    {
+        int start = __Cursor;
+        if(!Match_Token(LexerIds::NEW))
+        {
+            return nullptr;
+        }
+
+        auto expr = std::make_unique<nodes::NewExpr>();
+        expr->id = vysionc::AstIds::NEW_EXPR;
+        expr->type = Node_Cast<nodes::Type>(Transform_Type());
+        if(!expr->type)
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+
+        if(Match_Token(LexerIds::LEFT_PAREN))
+        {
+            while(Has_Token() && !Check_Token(LexerIds::RIGHT_PAREN))
+            {
+                auto arg = Transform_Expression();
+                if(!arg)
+                {
+                    return nullptr;
+                }
+                expr->args.push_back(Node_Cast<nodes::Expr>(std::move(arg)));
+
+                if(!Match_Token(LexerIds::COMMA))
+                {
+                    break;
+                }
+            }
+
+            if(!Match_Token(LexerIds::RIGHT_PAREN))
+            {
+                return nullptr;
+            }
+        }
+
+        if(Match_Token(LexerIds::LEFT_BRACKET))
+        {
+            expr->size = Node_Cast<nodes::Expr>(Transform_Expression());
+            if(!expr->size || !Match_Token(LexerIds::RIGHT_BRACKET))
+            {
+                return nullptr;
+            }
+        }
+        return expr;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_TupleExpr()
+    {
+        if(!Match_Token(LexerIds::LEFT_PAREN))
+        {
+            return nullptr;
+        }
+
+        auto tuple = std::make_unique<nodes::TupleExpr>();
+        tuple->id = vysionc::AstIds::TUPLE_EXPR;
+        while(true)
+        {
+            auto item = Transform_Expression();
+            if(!item)
+            {
+                return nullptr;
+            }
+            tuple->items.push_back(Node_Cast<nodes::Expr>(std::move(item)));
+
+            if(!Match_Token(LexerIds::COMMA))
+            {
+                break;
+            }
+        }
+
+        if(tuple->items.size() < 2 || !Match_Token(LexerIds::RIGHT_PAREN))
+        {
+            return nullptr;
+        }
+        return tuple;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_TupleDecl()
+    {
+        if(!Match_Token(LexerIds::LEFT_PAREN))
+        {
+            return nullptr;
+        }
+
+        auto decl = std::make_unique<nodes::tuple>();
+        decl->id = vysionc::AstIds::TUPLE_DECL;
+        auto params = Transform_ParameterList();
+        if(!params || !Match_Token(LexerIds::RIGHT_PAREN))
+        {
+            return nullptr;
+        }
+
+        auto list = Node_Cast<nodes::ParameterList>(std::move(params));
+        for(auto& param : list->params)
+        {
+            decl->t.push_back(std::move(param));
+        }
+        return decl;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_LambdaExpr()
+    {
+        int start = __Cursor;
+        if(!Match_Token(LexerIds::LEFT_PAREN))
+        {
+            return nullptr;
+        }
+
+        auto params = Transform_ParameterList();
+        if(!params || !Match_Token(LexerIds::RIGHT_PAREN) || !Match_Token(LexerIds::OP_ARROW))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+
+        auto lambda = std::make_unique<nodes::LambdaExpr>();
+        lambda->id = vysionc::AstIds::LAMBDA_EXPR;
+        auto list = Node_Cast<nodes::ParameterList>(std::move(params));
+        for(auto& param : list->params)
+        {
+            lambda->params.push_back(std::move(param));
+        }
+
+        if(Check_Token(LexerIds::LEFT_BRACE))
+        {
+            lambda->body = Node_Cast<nodes::Block>(Transform_Block());
+            if(!lambda->body)
+            {
+                return nullptr;
+            }
+        }
+        else
+        {
+            lambda->expr = Node_Cast<nodes::Expr>(Transform_Expression());
+            if(!lambda->expr)
+            {
+                return nullptr;
+            }
+        }
+        return lambda;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_ArrayType()
+    {
+        int start = __Cursor;
+        auto type = Node_Cast<nodes::Type>(Transform_Type());
+        if(!type || type->arrays == 0)
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        type->id = vysionc::AstIds::ARRAY_TYPE;
+        return type;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_PointerType()
+    {
+        int start = __Cursor;
+        auto type = Node_Cast<nodes::Type>(Transform_Type());
+        if(!type || type->pointers == 0)
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        type->id = vysionc::AstIds::POINTER_TYPE;
+        return type;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_ReferenceType()
+    {
+        int start = __Cursor;
+        auto type = Node_Cast<nodes::Type>(Transform_Type());
+        if(!type || type->references == 0)
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        type->id = vysionc::AstIds::REFERENCE_TYPE;
+        return type;
+    }
+
+    nodes::AssignmentExpr::AssignmentExpr() {}
+    nodes::AssignmentExpr::~AssignmentExpr() {}
+    nodes::Binary::Binary() {}
+    nodes::Binary::~Binary() {}
+    nodes::CallExpr::CallExpr() {}
+    nodes::CallExpr::~CallExpr() {}
+    nodes::IndexExpr::IndexExpr() {}
+    nodes::IndexExpr::~IndexExpr() {}
+    nodes::LambdaExpr::LambdaExpr() {}
+    nodes::LambdaExpr::~LambdaExpr() {}
+    nodes::MemberExpr::MemberExpr() {}
+    nodes::MemberExpr::~MemberExpr() {}
+    nodes::NewExpr::NewExpr() {}
+    nodes::NewExpr::~NewExpr() {}
+    nodes::PostfixExpr::PostfixExpr() {}
+    nodes::PostfixExpr::~PostfixExpr() {}
+    nodes::PrimaryExpr::PrimaryExpr() {}
+    nodes::PrimaryExpr::~PrimaryExpr() {}
+    nodes::TupleExpr::TupleExpr() {}
+    nodes::TupleExpr::~TupleExpr() {}
+    nodes::UnaryExpr::UnaryExpr() {}
+    nodes::UnaryExpr::~UnaryExpr() {}
+    nodes::tuple::tuple() {}
 }
