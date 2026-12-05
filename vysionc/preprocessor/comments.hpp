@@ -1,4 +1,19 @@
 
+/*
+======================================
+file /vysionc/preprocessor/comments.hpp
+
+
+Description:
+    Handles the detection and removal of
+    single-line and multi-line comments
+    from Vysion source code.
+
+
+======================================
+*/
+
+
 #ifndef COMMENTS_H
 #define COMMENTS_H
 
