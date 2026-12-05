@@ -19,15 +19,16 @@ Description:
 
 #include <string_view>
 #include <string>
+#include <preprocessor/source.hpp>
 namespace vysionc 
 {
-    struct pre_comments
+    struct pre_comments: public virtual source_processor
     {
 
     
     protected:
+    
 
-        std::string __Content;    
         static constexpr std::string_view comment_symbol = "//";
 
         static constexpr std::string_view blocks_comments_symbol_open = "/*";

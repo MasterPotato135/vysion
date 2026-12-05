@@ -6,7 +6,7 @@
 namespace vysionc 
 {
     pre_comments::pre_comments() = default;
-    pre_comments::pre_comments(const std::string& content): __Content(content) {}
+    pre_comments::pre_comments(const std::string& content): source_processor(content) {}
 
     pre_comments::~pre_comments()
     {
