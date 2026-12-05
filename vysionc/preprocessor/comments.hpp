@@ -33,13 +33,15 @@ namespace vysionc
         static constexpr std::string_view blocks_comments_symbol_open = "/*";
         static constexpr std::string_view blocks_comments_symbol_close = "*/";
 
-        
+
     public:
 
 
         void source(const std::string& content);
         pre_comments(const std::string& content);
         pre_comments();
+
+
 
         std::string remove_comments() const;
 
