@@ -32,7 +32,7 @@ namespace vysionc
     }
     
     std::vector<Token_out> tokenizer::__tokenizer(const std::string& Content)
-    {
+{
         std::vector<Token_out> Buffer;
 
         size_t cursor = 0;
@@ -70,6 +70,68 @@ namespace vysionc
             if(Content[cursor] == '\r')
             {
                 cursor += 1;
+                continue;
+            }
+
+            // String literal
+            if(Content[cursor] == '"')
+            {
+                last.clear();
+                last += Content[cursor++];
+
+                while(cursor < Content.size())
+                {
+                    char c = Content[cursor++];
+
+                    last += c;
+
+                    if(c == '\\' && cursor < Content.size())
+                    {
+                        last += Content[cursor++];
+                        continue;
+                    }
+
+                    if(c == '"')
+                        break;
+
+                    if(c == '\n')
+                    {
+                        line += 1;
+                        col = 0;
+                    }
+                }
+
+                Buffer.push_back(token(last, line, col));
+
+                col += last.size();
+                continue;
+            }
+
+            // Character literal
+            if(Content[cursor] == '\'')
+            {
+                last.clear();
+                last += Content[cursor++];
+
+                while(cursor < Content.size())
+                {
+                    char c = Content[cursor++];
+
+                    last += c;
+
+                    if(c == '\\' && cursor < Content.size())
+                    {
+                        last += Content[cursor++];
+                        continue;
+                    }
+
+                    if(c == '\'')
+                        break;
+                }
+
+                Buffer.push_back(token(last, line, col));
+
+                col += last.size();
                 continue;
             }
 
