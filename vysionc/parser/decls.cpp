@@ -54,12 +54,10 @@ namespace vysionc
         //[MODIFIERS] [TYPE] [NAME] ([ARGS]) [BLOCK | ;]
         //^
         int pos = cursor;
-        while(ParserStatement::Is(T, pos, LexerIds::STATIC) || ParserStatement::Is(T, pos, LexerIds::INLINE) ||
-              ParserStatement::Is(T, pos, LexerIds::VIRTUAL) || ParserStatement::Is(T, pos, LexerIds::OVERRIDE) ||
-              ParserStatement::Is(T, pos, LexerIds::FINAL) || ParserStatement::Is(T, pos, LexerIds::ASYNC) ||
-              ParserStatement::Is(T, pos, LexerIds::SYNC))
+        int modifier_end = -1;
+        while(ParserDecls::FunctionModifiers(T, pos, modifier_end))
         {
-            pos++;
+            pos = modifier_end + 1;
         }
 
         int name_end = -1;
@@ -86,13 +84,14 @@ namespace vysionc
         {
             pos++;
         }
-        while(ParserStatement::Is(T, pos, LexerIds::SEALED) || ParserStatement::Is(T, pos, LexerIds::PARTIAL) ||
-              ParserStatement::Is(T, pos, LexerIds::UNIQUE))
+        int modifier_end = -1;
+        while(ParserDecls::ClassModifiers(T, pos, modifier_end))
         {
-            pos++;
+            pos = modifier_end + 1;
         }
 
-        if(!ParserStatement::Is(T, pos, LexerIds::CLASS) || !ParserStatement::Is(T, pos + 1, LexerIds::UNKNOWN))
+        bool class_keyword = ParserStatement::Is(T, pos, LexerIds::CLASS) || ParserStatement::Is(T, pos, LexerIds::STRUCT);
+        if(!class_keyword || !ParserStatement::Is(T, pos + 1, LexerIds::UNKNOWN))
         {
             return false;
         }
