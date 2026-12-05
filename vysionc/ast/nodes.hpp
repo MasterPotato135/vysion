@@ -603,7 +603,7 @@ namespace vysionc
             bool is_volatile = false;
             bool is_mut = false;
         };
-
+        
         struct FunctionModifiers : node
         {
             FunctionModifiers();
@@ -640,12 +640,11 @@ namespace vysionc
 
         struct VarMod : node
         {
+            //var modification
             VarMod();
             ~VarMod();
 
-            bool is_static = false;
-            bool is_const = false;
-            bool is_volatile = false;
+            std::unique_ptr<Expr> value;
         };
 
         struct FunctionBody : node
@@ -742,6 +741,8 @@ namespace vysionc
 
             std::unique_ptr<FieldDecl> field;
         };
+
+   
 
         struct VolatileDecl : node
         {
@@ -1023,6 +1024,15 @@ namespace vysionc
             ~Templates();
 
             std::vector<std::unique_ptr<Type>> T;
+        };
+        struct Program : node
+        {
+            Program();
+            ~Program();
+
+            std::vector<std::unique_ptr<ClassDecl>> classes;
+            std::vector<std::unique_ptr<Type>> types;
+            std::vector<std::unique_ptr<VarDecl>> globals;
         };
     }
 }

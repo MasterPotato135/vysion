@@ -1,3 +1,5 @@
+#ifndef AST_IDS_HPP
+#define AST_IDS_HPP
 namespace vysionc
 {
     namespace vysionc
@@ -140,3 +142,4 @@ namespace vysionc
         };
     }
 }
+#endif

@@ -1,0 +1,17 @@
+/*
+    // Declarations
+    VAR_DECL,
+    VAR_MOD,
+    FUNC_DECL,
+    CLASS_DECL,
+    STRUCT_DECL,
+    INTERFACE_DECL,
+    ENUM_DECL,
+    UNION_DECL,
+    NAMESPACE_DECL,
+    TYPEDEF_DECL,
+    TEMPLATE_DECL,
+    IMPORT_DECL,
+    REQUIRE_DECL,
+    MODULE_DECL,
+*/
