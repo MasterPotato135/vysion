@@ -1,3 +1,4 @@
+#include <sema/entry_point.hpp>
 #include <sema/sema.hpp>
 
 namespace vysionc
@@ -16,9 +17,17 @@ namespace vysionc
         __Diagnostics.Register_Location(node, location);
     }
 
-    bool Sema::Analyze(const std::vector<std::unique_ptr<nodes::node>>& program)
+    void Sema::Set_Require_Entry_Point(bool required)
+    {
+        __Require_Entry = required;
+    }
+
+    bool Sema::Analyze(const std::vector<std::unique_ptr<nodes::node>>& program, const std::string& source_name)
     {
         std::size_t errors_before = __Diagnostics.Count(Severity::Error);
+
+        // Estrutura do arquivo: uma classe por arquivo, com o nome do arquivo.
+        EntryPoint::Check_File(program, source_name, __Diagnostics);
 
         // Passagem 1: escopo global e declarações (permite referências antecipadas).
         __Resolver.Reset();
@@ -34,6 +43,9 @@ namespace vysionc
         // Passagem 2: herança e análise dos corpos.
         __Validator.Link_Inheritance(__Resolver.Classes());
         __Checker.Check_Program(program);
+
+        // Entry Point: public class + public static void main() | main(char[][] argv).
+        EntryPoint::Check_Entry(program, __Require_Entry, __Diagnostics);
 
         return __Diagnostics.Count(Severity::Error) == errors_before;
     }

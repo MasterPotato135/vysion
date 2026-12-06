@@ -37,7 +37,12 @@ namespace vysionc
         INVALID_OVERRIDE,
         INVALID_RETURN,
         INVALID_JUMP,
-        INVALID_CONTEXT
+        INVALID_CONTEXT,
+        FILE_CLASS_MISMATCH,      // class name differs from the file name
+        MULTIPLE_CLASSES,         // more than one class in the same file
+        ENTRY_POINT_NOT_FOUND,    // no valid Entry Point in the program
+        ENTRY_POINT_INVALID,      // main() exists in a public class but has the wrong signature
+        ENTRY_POINT_DUPLICATE     // more than one Entry Point
     };
 
     struct SourceLocation
@@ -77,6 +82,7 @@ namespace vysionc
         std::vector<Diagnostic> Filter(Severity severity) const;
         std::size_t Count(Severity severity) const;
         bool Has_Errors() const;
+        bool Has_Errors_Of(DiagnosticKind kind) const;
     };
 
     const char* To_String(Severity severity);

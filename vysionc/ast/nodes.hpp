@@ -400,6 +400,8 @@ namespace vysionc
 
             std::string name = "";
             LexerIds access = LexerIds::PUBLIC;
+            // true when the access modifier was written in the source (the Entry Point requires `public`).
+            bool has_access = false;
             std::unique_ptr<Expr> expr;
             std::unique_ptr<node> member;
         };
@@ -414,6 +416,8 @@ namespace vysionc
             bool is_sealed = false;
             bool is_partial = false;
             bool is_unique = false;
+            // `public` written explicitly before the class: only a public class can hold the Entry Point.
+            bool is_public = false;
             std::vector<std::unique_ptr<namespace_access>> bases;
             std::vector<std::unique_ptr<FuncDecl>> funcs;
             std::vector<std::unique_ptr<ClassMember>> members;

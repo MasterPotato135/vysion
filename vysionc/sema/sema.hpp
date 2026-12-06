@@ -10,6 +10,7 @@
 #include <sema/type_checker.hpp>
 #include <sema/validator.hpp>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace vysionc
@@ -27,12 +28,19 @@ namespace vysionc
         // Localização de uma construção no código-fonte (linha e coluna).
         void Register_Location(const nodes::node* node, SourceLocation location);
 
+        // Quando true (padrão), a ausência de `public static void main()` é erro de compilação.
+        // Módulos e bibliotecas (sem executável) desligam a exigência.
+        void Set_Require_Entry_Point(bool required);
+
         // Retorna true quando esta análise não produziu nenhum erro.
-        bool Analyze(const std::vector<std::unique_ptr<nodes::node>>& program);
+        // `source_name` é o caminho do arquivo .vy analisado: o nome da classe precisa ser igual ao
+        // nome do arquivo. Cada chamada analisa exatamente um arquivo.
+        bool Analyze(const std::vector<std::unique_ptr<nodes::node>>& program, const std::string& source_name = "");
 
         const Diagnostics& Get_Diagnostics() const;
 
     protected:
+        bool __Require_Entry = true;
         Diagnostics __Diagnostics;
         Resolver __Resolver;
         Validator __Validator;

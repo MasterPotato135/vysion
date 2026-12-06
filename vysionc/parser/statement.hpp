@@ -12,6 +12,10 @@ namespace vysionc
         static bool IsWord(const Tokens& T, int index, const std::string& word);
         static bool IsAccess(const Tokens& T, int index);
         static bool ParseTypedName(ParserDecls& parser, const Tokens& T, int cursor, int& endptr);
+
+        // TYPE NAME for function declarations: besides identifiers, the name may be the reserved `main`
+        // (Entry Point). Variables and fields cannot be called main.
+        static bool ParseFunctionHead(ParserDecls& parser, const Tokens& T, int cursor, int& endptr);
         static bool ParseInitializer(ParserDecls& parser, const Tokens& T, int cursor, int& endptr);
         static bool ParseBaseList(ParserDecls& parser, const Tokens& T, int cursor, int& endptr);
         static bool ParseCondition(ParserDecls& parser, const Tokens& T, int cursor, int& endptr);

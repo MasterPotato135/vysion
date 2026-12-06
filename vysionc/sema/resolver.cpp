@@ -371,6 +371,7 @@ namespace vysionc
         symbol->kind = cls.is_struct ? vysionc::AstIds::STRUCT_DECL : vysionc::AstIds::CLASS_DECL;
         symbol->declaration = &cls;
         symbol->is_sealed = sealed || cls.is_sealed;
+        symbol->is_public = cls.is_public;
         symbol->owner = owner;
         symbol->access = access;
         symbol->home = &parent;

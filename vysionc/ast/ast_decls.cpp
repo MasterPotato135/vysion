@@ -125,7 +125,7 @@ namespace vysionc
         }
 
         func->return_type = Node_Cast<nodes::Type>(Transform_Type());
-        if(!func->return_type || !Check_Token(LexerIds::UNKNOWN))
+        if(!func->return_type || (!Check_Token(LexerIds::UNKNOWN) && !Check_Token(LexerIds::MAIN)))
         {
             __Cursor = start;
             return nullptr;
@@ -154,6 +154,15 @@ namespace vysionc
     std::unique_ptr<nodes::node> Ast_func::Transform_ClassDecl()
     {
         int start = __Cursor;
+
+        // [ACCESS] class Name ...: the modifier before the class decides whether it can be the Entry Point.
+        bool is_public = false;
+        if(Check_Token(LexerIds::PUBLIC) || Check_Token(LexerIds::PRIVATE) || Check_Token(LexerIds::PROTECTED))
+        {
+            is_public = Check_Token(LexerIds::PUBLIC);
+            Advance_Token();
+        }
+
         std::unique_ptr<nodes::ClassDecl> cls;
         if(Check_Token(LexerIds::STRUCT))
         {
@@ -168,6 +177,7 @@ namespace vysionc
             cls->id = vysionc::AstIds::CLASS_DECL;
         }
 
+        cls->is_public = is_public;
         auto mods = Node_Cast<nodes::ClassModifiers>(Transform_ClassModifiers());
         if(mods)
         {

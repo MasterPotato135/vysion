@@ -74,6 +74,18 @@ namespace vysionc
         return Count(Severity::Error) > 0;
     }
 
+    bool Diagnostics::Has_Errors_Of(DiagnosticKind kind) const
+    {
+        for(const Diagnostic& diagnostic : __History)
+        {
+            if(diagnostic.severity == Severity::Error && diagnostic.kind == kind)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     const char* To_String(Severity severity)
     {
         switch(severity)
@@ -107,6 +119,11 @@ namespace vysionc
             case DiagnosticKind::INVALID_RETURN:              return "invalid-return";
             case DiagnosticKind::INVALID_JUMP:                return "invalid-jump";
             case DiagnosticKind::INVALID_CONTEXT:             return "invalid-context";
+            case DiagnosticKind::FILE_CLASS_MISMATCH:         return "file-class-mismatch";
+            case DiagnosticKind::MULTIPLE_CLASSES:            return "multiple-classes";
+            case DiagnosticKind::ENTRY_POINT_NOT_FOUND:       return "entry-point-not-found";
+            case DiagnosticKind::ENTRY_POINT_INVALID:         return "entry-point-invalid";
+            case DiagnosticKind::ENTRY_POINT_DUPLICATE:       return "entry-point-duplicate";
         }
         return "unknown";
     }

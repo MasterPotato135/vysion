@@ -28,6 +28,9 @@ namespace vysionc
         bool is_static = false;
         bool is_sealed = false;
 
+        // Classe de nível superior declarada com `public` (única que pode conter o Entry Point).
+        bool is_public = false;
+
         // Função cuja chamada é permitida em inicialização de variável global.
         bool is_constant = false;
 

@@ -71,6 +71,7 @@ namespace vysionc
         if(access)
         {
             member->access = access->access;
+            member->has_access = true;
         }
         int body_start = __Cursor;
 

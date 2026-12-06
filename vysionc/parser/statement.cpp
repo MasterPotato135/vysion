@@ -140,6 +140,26 @@ namespace vysionc
         return true;
     }
 
+    bool ParserStatement::ParseFunctionHead(ParserDecls& parser, const Tokens& T, int cursor, int& endptr)
+    {
+        //TYPE NAME | TYPE main
+        //^
+        int type_end = -1;
+        if(!parser.ValidTypeFront(T, cursor, type_end))
+        {
+            return false;
+        }
+
+        if(!ParserStatement::Is(T, type_end + 1, LexerIds::UNKNOWN) &&
+           !ParserStatement::Is(T, type_end + 1, LexerIds::MAIN))
+        {
+            return false;
+        }
+
+        endptr = type_end + 1;
+        return true;
+    }
+
     bool ParserStatement::ParseInitializer(ParserDecls& parser, const Tokens& T, int cursor, int& endptr)
     {
         //[= EXPR]

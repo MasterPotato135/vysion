@@ -61,7 +61,7 @@ namespace vysionc
         }
 
         int name_end = -1;
-        if(!ParserStatement::ParseTypedName(*this, T, pos, name_end))
+        if(!ParserStatement::ParseFunctionHead(*this, T, pos, name_end))
         {
             return false;
         }
