@@ -55,7 +55,7 @@ namespace vysionc
             return out;
         }
 
-        // Formato: _V <tipo> (<tamanho><texto>)* E. Ex.: _VFA3 ... E.
+        // Format: _V <kind> (<length><text>)* E. E.g.: _VFA3 ... E.
         std::string NameMangler::Encode(const std::vector<std::string>& scope, const std::string& name, char kind) const
         {
             std::string out = "_V";

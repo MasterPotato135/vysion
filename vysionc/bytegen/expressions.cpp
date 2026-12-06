@@ -37,7 +37,7 @@ namespace vysionc
                 return op == Op::OP_LOGICAL_AND || op == Op::OP_LOGICAL_OR;
             }
 
-            // Precedência à maneira de C. Zero indica operador binário desconhecido.
+            // C-like precedence. Zero means an unknown binary operator.
             int Precedence(Op op)
             {
                 switch (op)
@@ -96,7 +96,7 @@ namespace vysionc
                 }
             }
 
-            // Operador base de uma atribuição composta (+=, -=, *=, /=). UNKNOWN se não for composta.
+            // Base operator of a compound assignment (+=, -=, *=, /=). UNKNOWN if not compound.
             Op Base_Of_Compound(Op op)
             {
                 switch (op)
@@ -120,7 +120,7 @@ namespace vysionc
                        dynamic_cast<const nodes::FormatLiteral*>(&node);
             }
 
-            // Um identificador é um ValueExpr que não é literal.
+            // An identifier is a ValueExpr that is not a literal.
             bool Identifier_Of(const nodes::node& node, std::string& name);
 
             bool Simple_Name(const nodes::Expr& expr, std::string& name)
@@ -182,7 +182,7 @@ namespace vysionc
                 return true;
             }
 
-            // Decodifica sequências de escape simples (\n, \t, \r, \0, \\, \", \').
+            // Decodes simple escape sequences (\n, \t, \r, \0, \\, \", \').
             bool Decode_Escape(char c, char& out)
             {
                 switch (c)
@@ -252,7 +252,7 @@ namespace vysionc
                 return false;
             }
 
-            // Escolhe, entre candidatos, o primeiro função cuja aridade aceita a quantidade de argumentos.
+            // Picks, among the candidates, the first function whose arity accepts the argument count.
             const Symbol* Select_Overload(const std::vector<Symbol*>& candidates, size_t argc)
             {
                 for (const Symbol* candidate : candidates)
@@ -592,7 +592,7 @@ namespace vysionc
                 __Fn.Ctx().Error("literal de ponto flutuante ou formato ainda não suportado");
                 return std::nullopt;
             }
-            // Identificador simples.
+            // Simple identifier.
             return Load_Variable(literal.value, literal);
         }
 
@@ -605,8 +605,8 @@ namespace vysionc
             }
             std::string decoded = Unescape(text);
 
-            // Formato em .ro: comprimento (u64 little-endian), bytes e terminador nulo.
-            // O ponteiro aponta para os bytes, logo após o comprimento.
+            // Layout in .ro: length (u64 little-endian), bytes and a null terminator.
+            // The pointer points to the bytes, right after the length.
             std::vector<uint8_t> bytes;
             uint64_t length = decoded.size();
             for (int i = 0; i < 8; ++i)
@@ -637,7 +637,7 @@ namespace vysionc
 
         std::optional<Value> ExpressionGen::Binary(const nodes::Binary& expr)
         {
-            // Sequência plana de operandos e operadores -> notação pós-fixa (shunting-yard).
+            // Flat sequence of operands and operators -> postfix notation (shunting-yard).
             struct Token
             {
                 bool is_op;
@@ -903,7 +903,7 @@ namespace vysionc
                 return std::nullopt;
             }
 
-            // Caminho de nomes (a.b.c) seguido, opcionalmente, de uma chamada.
+            // Name path (a.b.c) optionally followed by a call.
             std::vector<std::string> path{first};
             size_t i = 0;
             for (; i < expr.parts.size(); ++i)
@@ -956,7 +956,7 @@ namespace vysionc
             std::vector<Symbol*> candidates;
             if (path.size() == 1)
             {
-                // Membros da classe dona primeiro (inclui herança), depois o escopo global.
+                // Members of the owning class first (including inherited), then the global scope.
                 if (const Symbol* owner = __Fn.Owner())
                 {
                     candidates = ctx.resolver.Find_Members(*owner, path[0]);

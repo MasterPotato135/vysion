@@ -18,8 +18,8 @@ namespace vysionc
             Aggregate
         };
 
-        // Tamanho, alinhamento e classe de um tipo na máquina alvo.
-        // Referências e arrays são ponteiros de 64 bits para heap ou rodata.
+        // Size, alignment and class of a type on the target machine.
+        // References and arrays are 64-bit pointers to heap or rodata.
         struct TypeLayout
         {
             uint32_t size = 0;
@@ -31,13 +31,13 @@ namespace vysionc
             bool Is_Scalar() const;
         };
 
-        // Tamanhos adotados: char/byte 8 bits, short/ushort 16, int/uint/float 32,
-        // long/ulong/double 64, boolean 8. Ajuste aqui se a especificação mudar.
+        // Adopted sizes: char/byte 8 bits, short/ushort 16, int/uint/float 32,
+        // long/ulong/double 64, boolean 8. Adjust here if the specification changes.
         TypeLayout Primitive_Layout(LexerIds id);
         TypeLayout Pointer_Layout();
         TypeLayout Layout_Of(const TypeInfo& type);
 
-        // Registrador que comporta o layout, ou None quando o tipo não cabe em registrador.
+        // Register that fits the layout, or None when the type does not fit in a register.
         Reg Register_For_Layout(const TypeLayout& layout, Column column);
     }
 }

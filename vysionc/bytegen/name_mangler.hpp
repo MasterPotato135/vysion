@@ -9,9 +9,9 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // Modo Mangled: nomes únicos para o bytecode genérico.
-        // Modo KeepNames: nomes preservados, usado em módulos .vms
-        // (a especificação exige que os nomes de variáveis e funções continuem os mesmos).
+        // Mangled mode: unique names for the generic bytecode.
+        // KeepNames mode: names preserved, used in .vms modules
+        // (the specification requires variable and function names to stay the same).
         class NameMangler
         {
         public:

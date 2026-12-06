@@ -11,8 +11,8 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // .text: instruções (implícita na especificação); .data: globais e static;
-        // .ro: constantes e strings; .t: informações de compilação e linkagem.
+        // .text: instructions (implicit in the specification); .data: globals and statics;
+        // .ro: constants and strings; .t: build and linking information.
         enum class SectionKind : uint8_t
         {
             Code = 0,
@@ -23,8 +23,8 @@ namespace vysionc
 
         constexpr size_t kSectionCount = 4;
 
-        // Não existe opcode de fim: cada elemento é registrado com seu tamanho,
-        // e o leitor avança elemento a elemento pela tabela.
+        // There is no end opcode: each element is recorded with its size,
+        // and the reader advances element by element through the table.
         struct Element
         {
             uint32_t offset = 0;
@@ -32,8 +32,8 @@ namespace vysionc
             std::string name;
         };
 
-        // Endereço de 64 bits dentro da seção de código, resolvido no link.
-        // O valor final é base(target) + addend.
+        // 64-bit address inside the code section, resolved at link time.
+        // The final value is base(target) + addend.
         struct Relocation
         {
             uint32_t offset = 0;
@@ -53,13 +53,13 @@ namespace vysionc
             std::vector<Relocation>& Relocations();
             const std::vector<Relocation>& Relocations() const;
 
-            // Acrescenta bytes sem registrar elemento. Retorna o offset inicial.
+            // Appends bytes without recording an element. Returns the starting offset.
             uint32_t Append_Raw(const std::vector<uint8_t>& bytes);
 
-            // Acrescenta bytes e registra um elemento. Retorna o offset inicial.
+            // Appends bytes and records an element. Returns the starting offset.
             uint32_t Append_Element(const std::vector<uint8_t>& bytes, const std::string& name = "");
 
-            // Registra um elemento já escrito com Append_Raw.
+            // Records an element already written with Append_Raw.
             void Add_Element(uint32_t offset, uint32_t size, const std::string& name = "");
 
             void Align(uint32_t alignment);
@@ -72,8 +72,8 @@ namespace vysionc
             std::vector<Relocation> __Relocations;
         };
 
-        // Imagem completa do módulo. Link() gera o binário com cabeçalho,
-        // tabela de seções e relocações aplicadas.
+        // Complete module image. Link() produces the binary with header,
+        // section table and applied relocations.
         class Image
         {
         public:

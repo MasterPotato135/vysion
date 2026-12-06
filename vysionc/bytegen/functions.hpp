@@ -18,7 +18,7 @@ namespace vysionc
             LabelId break_label = kInvalidLabel;
         };
 
-        // Estado de uma função em geração.
+        // State of a function being generated.
         class FunctionState
         {
         public:
@@ -35,7 +35,7 @@ namespace vysionc
             const TypeLayout& Return_Layout() const;
             const std::string& Name() const;
 
-            // Classe que declara a função. Nomes são buscados primeiro nos membros dela.
+            // Class that declares the function. Names are looked up first in its members.
             const Symbol* Owner() const;
             void Set_Owner(const Symbol* owner);
 
@@ -51,8 +51,8 @@ namespace vysionc
             std::vector<LoopLabels> __Loops;
         };
 
-        // Gera uma função completa: prólogo (enter e captura de argumentos),
-        // corpo, rótulo de saída, epílogo (leave e ret).
+        // Generates a complete function: prologue (enter and argument capture),
+        // body, exit label, epilogue (leave and ret).
         class FunctionGen
         {
         public:

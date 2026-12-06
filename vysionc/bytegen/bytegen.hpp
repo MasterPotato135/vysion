@@ -13,10 +13,10 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // Ponto de entrada do gerador de bytecode.
+        // Entry point of the bytecode generator.
         //
-        // Uso: ByteGen gen(resolver); if (gen.Generate(program)) { gen.Binary(); }
-        // O resolver deve ser o mesmo usado pela análise semântica.
+        // Usage: ByteGen gen(resolver); if (gen.Generate(program)) { gen.Binary(); }
+        // The resolver must be the same one used by semantic analysis.
         class ByteGen
         {
         public:

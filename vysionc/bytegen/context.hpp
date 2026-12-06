@@ -16,8 +16,8 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // Estado compartilhado por todos os geradores. A ordem dos membros
-        // importa: o emissor depende da imagem e das labels já construídas.
+        // State shared by all generators. The member order
+        // matters: the emitter depends on the image and labels already built.
         struct Context
         {
             Context(const Resolver& resolver, NameMangler::Mode mode);
@@ -34,7 +34,7 @@ namespace vysionc
             Emitter emitter;
             SymbolTable symbols;
 
-            // Label de uma função, criada na primeira referência (suporta chamadas antecipadas).
+            // Label of a function, created on first reference (supports forward calls).
             LabelId Function_Label(const Symbol& function);
 
             void Error(const std::string& message, int line = 0, int column = 0);

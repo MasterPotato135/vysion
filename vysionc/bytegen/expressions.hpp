@@ -15,9 +15,9 @@ namespace vysionc
     {
         class CallGen;
 
-        // Resultado de uma expressão: registrador com o valor e seu tipo.
-        // owned indica temporário que deve ser devolvido com ExpressionGen::Release.
-        // Invariante: o tamanho do registrador é igual a layout.size.
+        // Result of an expression: the register holding the value and its type.
+        // owned marks a temporary that must be returned with ExpressionGen::Release.
+        // Invariant: the register size equals layout.size.
         struct Value
         {
             Reg reg = Reg::None;
@@ -26,12 +26,12 @@ namespace vysionc
             bool owned = false;
         };
 
-        // Avalia um literal inteiro, char ou bool usado em constantes de inicialização.
+        // Evaluates an integer, char or bool literal used in initializer constants.
         bool Constant_Integer(const nodes::Expr& expr, int64_t& out);
 
-        // Gera código para expressões. Cada uma deixa seu valor em um registrador.
+        // Generates code for expressions. Each one leaves its value in a register.
         //
-        // Nesta versão, && e || avaliam os dois lados (sem curto-circuito).
+        // In this version, && and || evaluate both sides (no short-circuit).
         class ExpressionGen
         {
         public:
@@ -45,15 +45,15 @@ namespace vysionc
             std::optional<Value> Immediate(int64_t value, const TypeInfo& type);
             std::optional<Value> Acquire_Value(const TypeInfo& type, const TypeLayout& layout);
 
-            // Converte para outro tamanho (trunc/sext/zext). CONSOME o valor recebido:
-            // o registrador original é devolvido ao pool se a conversão gerou um novo.
+            // Converts to another size (trunc/sext/zext). CONSUMES the received value:
+            // the original register is returned to the pool if the conversion produced a new one.
             std::optional<Value> Convert(Value value, const TypeLayout& target);
 
             void Release(Value& value);
 
             std::optional<Value> Load_Variable(const std::string& name, const nodes::node& origin);
 
-            // Grava em variável local ou global. O valor é convertido in-place para o tipo da variável.
+            // Stores to a local or global variable. The value is converted in place to the variable's type.
             bool Store_Variable(const std::string& name, Value& value, const nodes::node& origin);
 
         private:

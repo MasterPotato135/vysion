@@ -33,7 +33,7 @@ namespace vysionc
                 return std::nullopt;
             }
 
-            // Argumentos omitidos recebem o valor padrão do parâmetro.
+            // Omitted arguments receive the parameter's default value.
             std::vector<const nodes::Expr*> all = args;
             std::vector<TypeLayout> expected;
             for (size_t i = 0; i < declaration->params.size(); ++i)
@@ -89,7 +89,7 @@ namespace vysionc
                 return std::nullopt;
             }
 
-            // Syscalls recebem argumentos de 64 bits sem sinal nos registradores da convenção.
+            // Syscalls receive 64-bit unsigned arguments in the convention registers.
             std::vector<TypeLayout> expected(args.size(), Primitive_Layout(LexerIds::ULONG));
             std::optional<std::vector<Value>> values = Evaluate_Arguments(args, expected);
             if (!values)
@@ -104,7 +104,7 @@ namespace vysionc
             }
             __Fn.Temps().Release_All();
 
-            // Desempilha na ordem inversa para cada argumento cair no seu registrador.
+            // Pops in reverse order so each argument lands in its register.
             for (size_t i = values->size(); i-- > 0;)
             {
                 __Fn.Emit().Emit(opcodes::pop, {Operand::Register(Argument_Register(static_cast<uint32_t>(i)))});
@@ -142,8 +142,8 @@ namespace vysionc
             return values;
         }
 
-        // Empilha os temporários vivos que não são argumentos. Ao final, todos os valores
-        // ficam na pilha e são restaurados em Collect_Result, na ordem inversa.
+        // Pushes the live temporaries that are not arguments. In the end, all values
+        // stay on the stack and are restored in Collect_Result, in reverse order.
         std::vector<Reg> CallGen::Save_Temporaries(const std::vector<Value>& arguments)
         {
             std::vector<Reg> saved;
@@ -171,8 +171,8 @@ namespace vysionc
             return saved;
         }
 
-        // Após a chamada, o retorno está em main. Ele é copiado para um novo temporário
-        // (que nunca coincide com um salvo) antes de os salvos serem restaurados.
+        // After the call, the return value is in main. It is copied to a new temporary
+        // (never one of the saved registers) before the saved registers are restored.
         std::optional<Value> CallGen::Collect_Result(const TypeLayout& result, const TypeInfo& result_type,
                                                      const std::vector<Reg>& saved)
         {
@@ -212,7 +212,7 @@ namespace vysionc
             }
             else
             {
-                // Sem temporário livre (todos ocupados pelos salvos): o resultado fica em main.
+                // No free temporary (all taken by saved values): the result stays in main.
                 value.reg = return_reg;
                 value.owned = false;
             }

@@ -4,7 +4,7 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // A ordem de inicialização segue a ordem de declaração dos membros.
+        // Initialization order follows the member declaration order.
         Context::Context(const Resolver& resolver_ref, NameMangler::Mode mode)
             : resolver(resolver_ref),
               types(resolver_ref),

@@ -135,8 +135,8 @@ namespace vysionc
             return ok;
         }
 
-        // Laço contado: for(X in N). O contador e o limite ficam em slots do quadro.
-        // A variável nomeada (for(T v in N)) aponta para o contador.
+        // Counted loop: for(X in N). The counter and the limit live in frame slots.
+        // The named variable (for(T v in N)) refers to the counter.
         bool StatementGen::Emit_For(const nodes::ForStatement& statement)
         {
             if (!statement.iterable)

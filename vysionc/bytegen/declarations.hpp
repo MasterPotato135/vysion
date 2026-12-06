@@ -10,8 +10,8 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // Percorre o programa: globais vão para .data com seu valor inicial,
-        // funções estáticas são emitidas e Main.main é registrado como entrada em .t.
+        // Walks the program: globals go to .data with their initial value,
+        // static functions are emitted and Main.main is registered as the entry in .t.
         class DeclarationGen
         {
         public:

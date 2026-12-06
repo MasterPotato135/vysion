@@ -15,7 +15,7 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // Tipos de operando da especificação: [REG], [IMM], [ADDRESS], [LABEL], [TYPE], [COUNT/OFFSET/SIZE/INDEX].
+        // Operand kinds from the specification: [REG], [IMM], [ADDRESS], [LABEL], [TYPE], [COUNT/OFFSET/SIZE/INDEX].
         enum class OperandKind : uint8_t
         {
             Register,
@@ -42,8 +42,8 @@ namespace vysionc
             static Operand Label(LabelId label);
             static Operand Address(uint64_t absolute);
 
-            // Endereço de uma posição em outra seção, resolvido no link.
-            // kind = Address para ld/wr; kind = Immediate para carregar o endereço (ldi).
+            // Address of a position in another section, resolved at link time.
+            // kind = Address for ld/wr; kind = Immediate to load the address (ldi).
             static Operand Reference(SectionKind section, uint32_t offset,
                                      OperandKind kind = OperandKind::Address);
         };
@@ -61,7 +61,7 @@ namespace vysionc
         uint32_t Encoded_Size(opcodes op);
         uint32_t Operand_Offset(opcodes op, size_t index);
 
-        // Escreve instruções na seção de código. Cada instrução vira um elemento da tabela.
+        // Writes instructions into the code section. Each instruction becomes a table element.
         class Emitter
         {
         public:
@@ -70,10 +70,10 @@ namespace vysionc
             uint32_t Emit(opcodes op, std::initializer_list<Operand> operands = {});
             uint32_t Emit_Vector(opcodes op, const std::vector<Operand>& operands);
 
-            // Liga uma label à posição atual da seção de código.
+            // Binds a label to the current position in the code section.
             void Bind(LabelId label);
 
-            // Reescreve um operando de 4 bytes já emitido (ex.: tamanho do quadro).
+            // Rewrites an already emitted 4-byte operand (e.g. the frame size).
             void Patch_Word(uint32_t instruction, size_t operand_index, uint32_t value);
 
             uint32_t Offset() const;

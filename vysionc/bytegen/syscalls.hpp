@@ -9,7 +9,7 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // Resolve o caminho sys.<nome> para o opcode de syscall (sys_<nome> em gen/opcodes.hpp).
+        // Resolves the path sys.<name> to the syscall opcode (sys_<name> in gen/opcodes.hpp).
         bool Lookup_Syscall(const std::vector<std::string>& path, opcodes& out);
         bool Is_Syscall_Path(const std::vector<std::string>& path);
         const char* Syscall_Name(opcodes op);

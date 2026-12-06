@@ -15,7 +15,7 @@ namespace vysionc
             Info
         };
 
-        // Mensagem produzida pelo gerador de bytecode.
+        // Message produced by the bytecode generator.
         struct GenDiagnostic
         {
             GenSeverity severity = GenSeverity::Error;
@@ -24,8 +24,8 @@ namespace vysionc
             int column = 0;
         };
 
-        // Acumula diagnósticos durante a geração. A geração continua após um erro
-        // sempre que possível, para reportar o máximo de problemas de uma vez.
+        // Accumulates diagnostics during generation. Generation continues after an error
+        // whenever possible, so that as many problems as possible are reported at once.
         class GenDiagnostics
         {
         public:

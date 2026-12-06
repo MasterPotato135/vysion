@@ -22,7 +22,7 @@ namespace vysionc
             Class
         };
 
-        // Informação de geração ligada a um símbolo semântico.
+        // Generation information attached to a semantic symbol.
         struct SymbolInfo
         {
             SymbolKind kind = SymbolKind::Unknown;
@@ -34,7 +34,7 @@ namespace vysionc
             bool emitted = false;
         };
 
-        // Tabela de símbolos globais, indexada pelo símbolo do sema.
+        // Global symbol table, indexed by the semantic symbol.
         class SymbolTable
         {
         public:
@@ -46,7 +46,7 @@ namespace vysionc
             std::unordered_map<const Symbol*, SymbolInfo> __Entries;
         };
 
-        // Variável local ou parâmetro. O offset é relativo ao quadro da função.
+        // Local variable or parameter. The offset is relative to the function frame.
         struct LocalVariable
         {
             std::string name;
@@ -55,7 +55,7 @@ namespace vysionc
             TypeInfo type;
         };
 
-        // Pilha de escopos de blocos. Busca do escopo mais interno para o mais externo.
+        // Stack of block scopes. Lookup goes from the innermost scope outward.
         class LocalScopes
         {
         public:

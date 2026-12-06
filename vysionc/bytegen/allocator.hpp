@@ -11,8 +11,8 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // Registradores temporários das expressões. Pool: second, next, offset.
-        // main é reservado para retornos e base para o quadro de pilha.
+        // Temporary registers for expressions. Pool: second, next, offset.
+        // main is reserved for return values and base for the stack frame.
         class TempRegisters
         {
         public:
@@ -22,7 +22,7 @@ namespace vysionc
             void Release(Reg reg);
             void Release_All();
 
-            // Marca um registrador específico como ocupado. Falso se a coluna já está em uso.
+            // Marks a specific register as in use. False if its column is already in use.
             bool Reserve(Reg reg);
 
             bool Is_Live(Reg reg) const;
@@ -33,8 +33,8 @@ namespace vysionc
             std::vector<Reg> __Live;
         };
 
-        // Quadro de pilha de uma função. Blocos encerrados devolvem seus slots
-        // com Restore; o tamanho final é a marca d'água máxima.
+        // Stack frame of a function. Closed blocks return their slots
+        // via Restore; the final size is the high-water mark.
         class FrameAllocator
         {
         public:

@@ -6,7 +6,7 @@ namespace vysionc
     {
         namespace
         {
-            // Colunas livres para temporários. main (retorno) e base (quadro) ficam fora do pool.
+            // Columns free for temporaries. main (return) and base (frame) are outside the pool.
             constexpr Column kPool[] = {Column::Second, Column::Next, Column::Offset};
 
             bool In_Pool(Column column)
@@ -55,7 +55,7 @@ namespace vysionc
 
         void TempRegisters::Release(Reg reg)
         {
-            // Libera pela coluna: o mesmo registrador físico pode ser referenciado com outra largura.
+            // Releases by column: the same physical register may be referenced with another width.
             for (auto it = __Live.begin(); it != __Live.end(); ++it)
             {
                 if (Column_Of(*it) == Column_Of(reg))

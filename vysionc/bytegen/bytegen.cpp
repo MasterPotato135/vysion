@@ -16,7 +16,7 @@ namespace vysionc
             DeclarationGen declarations(__Context);
             bool ok = declarations.Generate(program);
 
-            // Labels são resolvidas antes do link; o link aplica as relocações de endereço.
+            // Labels are resolved before linking; linking applies the address relocations.
             if (!__Context.labels.Resolve(__Context.image.Get(SectionKind::Code), __Context.diagnostics))
             {
                 ok = false;

@@ -9,7 +9,7 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // Comandos: blocos, if/elseif/else, while, for, return, break, continue.
+        // Statements: blocks, if/elseif/else, while, for, return, break, continue.
         class StatementGen
         {
         public:

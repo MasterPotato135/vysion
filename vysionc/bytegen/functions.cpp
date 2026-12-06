@@ -77,8 +77,8 @@ namespace vysionc
         {
         }
 
-        // Layout do quadro: [parâmetros e locais] com o tamanho final em enter.
-        // Sequência: enter, captura de argumentos, corpo, exit: leave, ret.
+        // Frame layout: [parameters and locals] with the final size passed to enter.
+        // Sequence: enter, argument capture, body, exit: leave, ret.
         bool FunctionGen::Emit(const Symbol& symbol, const nodes::FuncDecl& function)
         {
             LabelId entry = __Context.Function_Label(symbol);

@@ -53,7 +53,7 @@ namespace vysionc
                 return false;
             }
 
-            // Valor inicial constante gravado em .data (little-endian). Sem inicializador, zero.
+            // Constant initial value written to .data (little-endian). Without an initializer, zero.
             std::vector<uint8_t> bytes(layout.size, 0);
             if (variable.init)
             {
@@ -81,7 +81,7 @@ namespace vysionc
             return true;
         }
 
-        // Membros vêm de cls.body->members, o mesmo caminho usado pelo Resolver do sema.
+        // Members come from cls.body->members, the same path the sema Resolver uses.
         bool DeclarationGen::Emit_Class(const nodes::ClassDecl& cls, std::vector<std::string> scope)
         {
             scope.push_back(cls.name);
@@ -113,7 +113,7 @@ namespace vysionc
                         ok = false;
                     }
                 }
-                // Campos, propriedades e construtores ainda não são gerados.
+                // Fields, properties and constructors are not generated yet.
             }
             return ok;
         }
@@ -146,7 +146,7 @@ namespace vysionc
             return true;
         }
 
-        // Main.main é o ponto de entrada: seu offset vai para o cabeçalho do binário.
+        // Main.main is the entry point: its offset goes into the binary header.
         void DeclarationGen::Register_Entry(const Symbol& function)
         {
             if (function.name != "main" || !function.is_static || function.owner == nullptr ||

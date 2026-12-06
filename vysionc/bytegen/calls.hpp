@@ -12,11 +12,11 @@ namespace vysionc
 {
     namespace bytegen
     {
-        // Chamadas de função de usuário e de syscall.
+        // User function and syscall calls.
         //
-        // Convenção: argumentos são empilhados em ordem e o callee os lê com arg.
-        // O retorno chega em main. Nenhum registrador é preservado pelo callee,
-        // então os temporários vivos são empilhados antes da chamada e restaurados depois.
+        // Convention: arguments are pushed in order and the callee reads them with arg.
+        // The return value arrives in main. The callee preserves no registers,
+        // so live temporaries are pushed before the call and restored after it.
         class CallGen
         {
         public:
@@ -26,7 +26,7 @@ namespace vysionc
                                                const std::vector<const nodes::Expr*>& args,
                                                const nodes::node& origin);
 
-            // Argumentos (até 4) vão para os registradores da convenção de syscall.
+            // Arguments (up to 4) go to the syscall convention registers.
             std::optional<Value> Call_Syscall(opcodes op, const std::vector<const nodes::Expr*>& args,
                                               const TypeLayout& result, const TypeInfo& result_type);
 

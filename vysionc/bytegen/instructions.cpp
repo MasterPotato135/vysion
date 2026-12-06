@@ -9,9 +9,9 @@ namespace vysionc
         {
             using K = OperandKind;
 
-            // Gera a tabela de operandos de todos os opcodes.
-            // Opcodes de sistema (sys_*) não têm operandos codificados: os argumentos
-            // ficam nos registradores da convenção de syscall.
+            // Builds the operand table for all opcodes.
+            // System opcodes (sys_*) have no encoded operands: arguments
+            // live in the syscall convention registers.
             std::vector<InstructionSpec> Build_Table()
             {
                 const size_t count = static_cast<size_t>(opcodes::sys_debug_getprocess) + 1;
@@ -37,7 +37,7 @@ namespace vysionc
                 const K T = K::Type;
                 const K W = K::Word;
 
-                // Aritmética
+                // Arithmetic
                 set({opcodes::addix, opcodes::subix, opcodes::multix, opcodes::divix, opcodes::modix,
                      opcodes::andix, opcodes::orix, opcodes::xorix, opcodes::shlix, opcodes::shrix,
                      opcodes::sarix, opcodes::rolix, opcodes::rorix}, {R, I, I});
@@ -50,7 +50,7 @@ namespace vysionc
                 set({opcodes::inci, opcodes::deci}, {R, I});
                 set({opcodes::bittest, opcodes::bitset, opcodes::bitclear, opcodes::bitflip}, {R, W});
 
-                // Registradores e comparações
+                // Registers and comparisons
                 set({opcodes::mov, opcodes::swap, opcodes::copy, opcodes::cmpx, opcodes::cmpeq,
                      opcodes::cmpne, opcodes::cmplt, opcodes::cmple, opcodes::cmpgt, opcodes::cmpge,
                      opcodes::fncompare, opcodes::fcmp}, {R, R});
@@ -61,13 +61,13 @@ namespace vysionc
                 set({opcodes::lea}, {R, R, W});
                 set({opcodes::select}, {R, R, R});
 
-                // Desvios e chamadas condicionais (todos recebem uma label)
+                // Branches and conditional calls (all take a label)
                 set({opcodes::call, opcodes::calle, opcodes::callne, opcodes::calll, opcodes::callle,
                      opcodes::callg, opcodes::callge, opcodes::callz, opcodes::callnz, opcodes::callc,
                      opcodes::callnc, opcodes::callo, opcodes::callno, opcodes::calls, opcodes::callns,
                      opcodes::jmp, opcodes::jz, opcodes::jnz, opcodes::async}, {L});
 
-                // Memória
+                // Memory
                 set({opcodes::ld, opcodes::ld64, opcodes::ld32, opcodes::ld16, opcodes::ld8,
                      opcodes::ldsx, opcodes::ldzx}, {R, A});
                 set({opcodes::ldi}, {R, I});
@@ -80,19 +80,19 @@ namespace vysionc
                 set({opcodes::alloc, opcodes::realloc}, {R, R});
                 set({opcodes::free}, {R});
 
-                // Arrays e iteradores
+                // Arrays and iterators
                 set({opcodes::newarr}, {R, T, R});
                 set({opcodes::delarr, opcodes::iter_free}, {R});
                 set({opcodes::arrlen, opcodes::arrcopy, opcodes::arrresize, opcodes::arrtype}, {R, R});
                 set({opcodes::arrget, opcodes::arrset}, {R, R, R});
                 set({opcodes::iter_create, opcodes::iter_next, opcodes::iter_value, opcodes::iter_end}, {R, R});
 
-                // Ponteiros de função
+                // Function pointers
                 set({opcodes::callr, opcodes::fnnull}, {R});
                 set({opcodes::callri}, {R, W});
                 set({opcodes::fnptr, opcodes::thread_create, opcodes::task_create}, {R, L});
 
-                // Pilha e quadro de função
+                // Stack and function frame
                 set({opcodes::push, opcodes::pop, opcodes::get, opcodes::retr}, {R});
                 set({opcodes::pushi, opcodes::reti}, {I});
                 set({opcodes::peek, opcodes::bounds, opcodes::switch_, opcodes::arg, opcodes::local,
@@ -107,7 +107,7 @@ namespace vysionc
                 set({opcodes::case_}, {I, L});
                 set({opcodes::default_}, {L});
 
-                // Conversões e ponto flutuante
+                // Conversions and floating point
                 set({opcodes::cast, opcodes::zext, opcodes::sext, opcodes::trunc, opcodes::itof,
                      opcodes::ftoi, opcodes::reinterpret, opcodes::fadd, opcodes::fsub, opcodes::fmul,
                      opcodes::fdiv, opcodes::fmin, opcodes::fmax}, {R, R});
@@ -121,7 +121,7 @@ namespace vysionc
                 set({opcodes::strcpy, opcodes::strcat, opcodes::strlen}, {R, R});
                 set({opcodes::strcmp, opcodes::strget, opcodes::strset}, {R, R, R});
 
-                // Objetos
+                // Objects
                 set({opcodes::newobj}, {R, T});
                 set({opcodes::getstatic}, {R, T, W});
                 set({opcodes::setfield}, {R, W, R});
@@ -129,7 +129,7 @@ namespace vysionc
                 set({opcodes::vcall}, {R, W});
                 set({opcodes::instanceof, opcodes::checkcast}, {R, R, T});
 
-                // Async e atômicos
+                // Async and atomics
                 set({opcodes::awaitall, opcodes::awaitany}, {R, W});
                 set({opcodes::task_status}, {R, R});
                 set({opcodes::atomic_load}, {R, A});
@@ -283,7 +283,7 @@ namespace vysionc
                     case OperandKind::Address:
                         if (operand.relocated)
                         {
-                            // Endereço de outra seção: o valor real é escrito no link.
+                            // Address in another section: the real value is written at link time.
                             __Code.Relocations().push_back(
                                 Relocation{position, operand.section, static_cast<uint32_t>(operand.value)});
                             Put_Le(bytes, 0, 8);

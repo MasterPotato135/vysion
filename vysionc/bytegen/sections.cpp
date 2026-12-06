@@ -7,8 +7,8 @@ namespace vysionc
     {
         namespace
         {
-            // Formato: "VYSN", versão u16, flags u8, entrada u32, número de seções u8,
-            // tabela de seções (tipo, base, tamanho, elementos) e depois os dados.
+            // Format: "VYSN", version u16, flags u8, entry u32, section count u8,
+            // section table (kind, base, size, elements) followed by the data.
             constexpr char kMagic[4] = {'V', 'Y', 'S', 'N'};
             constexpr uint16_t kVersion = 1;
 
@@ -167,8 +167,8 @@ namespace vysionc
 
         bool Image::Link(std::vector<uint8_t>& out, GenDiagnostics& diagnostics) const
         {
-            // O cabeçalho tem tamanho fixo para uma mesma tabela, então é medido com bases zeradas
-            // e reconstruído com os endereços reais.
+            // The header has a fixed size for a given table, so it is measured with zero bases
+            // and rebuilt with the real addresses.
             std::array<uint32_t, kSectionCount> bases{};
             std::vector<uint8_t> header = Build_Header(__Sections, bases, false, 0);
             uint32_t cursor = static_cast<uint32_t>(header.size());
@@ -181,7 +181,7 @@ namespace vysionc
             uint32_t entry_address = __Has_Entry ? bases[static_cast<size_t>(SectionKind::Code)] + __Entry : 0;
             header = Build_Header(__Sections, bases, __Has_Entry, entry_address);
 
-            // Cópia da seção de código com as relocações aplicadas.
+            // Copy of the code section with the relocations applied.
             std::vector<uint8_t> code = __Sections[static_cast<size_t>(SectionKind::Code)].Bytes();
             for (const Relocation& relocation : __Sections[static_cast<size_t>(SectionKind::Code)].Relocations())
             {

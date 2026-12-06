@@ -13,8 +13,8 @@ namespace vysionc
                 opcodes op;
             };
 
-            // Gerado a partir de gen/opcodes.hpp: sys_<nome> é exposto como sys.<nome>.
-            // Não editar à mão: regenerar quando novos sys_* forem adicionados.
+            // Generated from gen/opcodes.hpp: sys_<name> is exposed as sys.<name>.
+            // Do not edit by hand: regenerate when new sys_* entries are added.
             constexpr SyscallEntry kSyscalls[] = {
         {"getcursor", opcodes::sys_getcursor},
         {"getvc", opcodes::sys_getvc},

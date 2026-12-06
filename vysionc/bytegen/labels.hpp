@@ -14,8 +14,8 @@ namespace vysionc
         using LabelId = uint32_t;
         constexpr LabelId kInvalidLabel = 0xFFFFFFFFu;
 
-        // Referência a uma label dentro da seção de código. O operando
-        // (4 bytes, offset absoluto) é preenchido quando a label é resolvida.
+        // Reference to a label inside the code section. The operand
+        // (4 bytes, absolute offset) is filled in when the label is resolved.
         struct LabelFixup
         {
             uint32_t patch_offset = 0;
@@ -27,7 +27,7 @@ namespace vysionc
         public:
             LabelId Create(const std::string& name = "");
 
-            // Associa a label a um offset de código. Retorna false se já estava ligada.
+            // Binds the label to a code offset. Returns false if it was already bound.
             bool Bind(LabelId label, uint32_t offset);
 
             bool Is_Bound(LabelId label) const;
@@ -37,7 +37,7 @@ namespace vysionc
 
             void Add_Fixup(uint32_t patch_offset, LabelId label);
 
-            // Escreve os offsets de todas as referências. Reporta labels não ligadas.
+            // Writes the offsets of all references. Reports unbound labels.
             bool Resolve(Section& code, GenDiagnostics& diagnostics) const;
 
         private:
