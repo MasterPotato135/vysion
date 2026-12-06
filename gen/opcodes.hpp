@@ -814,7 +814,9 @@ enum class opcodes : uint16_t
     sys_console_setmode,
     sys_console_isenabled,
 
-
+    opcode_count,
 };
+
+constexpr uint16_t kOpcodeCount = static_cast<uint16_t>(opcodes::opcode_count);
 
 #endif

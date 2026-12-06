@@ -367,12 +367,72 @@ namespace vysionc
 
         std::optional<Value> ExpressionGen::Generate_Node(const nodes::node& node)
         {
+            if (const auto* await = dynamic_cast<const nodes::AwaitExpr*>(&node))
+            {
+                return Await(*await);
+            }
             if (const auto* expr = dynamic_cast<const nodes::Expr*>(&node))
             {
                 return Generate(*expr);
             }
             __Fn.Ctx().Error("nó não é uma expressão");
             return std::nullopt;
+        }
+
+        std::optional<Value> ExpressionGen::Await(const nodes::AwaitExpr& expr)
+        {
+            if (!expr.operand)
+            {
+                __Fn.Ctx().Error("await sem operando");
+                return std::nullopt;
+            }
+
+            std::optional<Value> promise = Generate(*expr.operand);
+            if (!promise)
+            {
+                return std::nullopt;
+            }
+            if (!promise->type.is_promise || !promise->type.promised || promise->reg == Reg::None)
+            {
+                __Fn.Ctx().Error("await exige um valor promise<T>");
+                Release(*promise);
+                return std::nullopt;
+            }
+
+            TypeInfo result_type = *promise->type.promised;
+            TypeLayout result_layout = Layout_Of(result_type);
+            if (!result_layout.Is_Void() &&
+                (result_layout.klass != ValueClass::Integer || result_layout.size > 4))
+            {
+                __Fn.Ctx().Error("await no backend Windows x86-64 só suporta void ou valores inteiros de até 32 bits");
+                Release(*promise);
+                return std::nullopt;
+            }
+
+            Reg result_reg = result_layout.Is_Void()
+                                 ? Reg::None
+                                 : Register_For_Layout(result_layout, Column_Of(promise->reg));
+            if (!result_layout.Is_Void() && result_reg == Reg::None)
+            {
+                __Fn.Ctx().Error("tipo de resultado de await sem registrador compatível");
+                Release(*promise);
+                return std::nullopt;
+            }
+
+            __Fn.Emit().Emit(opcodes::await, {Operand::Register(promise->reg)});
+            if (result_layout.Is_Void())
+            {
+                Release(*promise);
+                Value result;
+                result.type = result_type;
+                result.layout = result_layout;
+                return result;
+            }
+
+            promise->type = result_type;
+            promise->layout = result_layout;
+            promise->reg = result_reg;
+            return promise;
         }
 
         std::optional<Value> ExpressionGen::Immediate(int64_t value, const TypeInfo& type)

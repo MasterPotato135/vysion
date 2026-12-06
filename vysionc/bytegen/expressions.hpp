@@ -66,6 +66,7 @@ namespace vysionc
             std::optional<Value> Assignment(const nodes::AssignmentExpr& expr);
             std::optional<Value> Postfix(const nodes::PostfixExpr& expr);
             std::optional<Value> Cast(const nodes::CastExpr& expr);
+            std::optional<Value> Await(const nodes::AwaitExpr& expr);
             std::optional<Value> Apply(LexerIds op, Value left, Value right, const nodes::node& origin);
             std::optional<Value> Normalize_Boolean(Value value);
             std::optional<Value> Logical_Not(Value operand);

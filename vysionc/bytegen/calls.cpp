@@ -66,6 +66,10 @@ namespace vysionc
                 ctx.Error("há mais argumentos do que parâmetros em " + target.name);
                 return std::nullopt;
             }
+            if (declaration->is_async)
+            {
+                return Call_Async_Function(target, *declaration, args);
+            }
 
             // Omitted arguments receive the parameter's default value.
             std::vector<const nodes::Expr*> all = args;
@@ -114,13 +118,63 @@ namespace vysionc
             return Collect_Result(Layout_Of(return_type), return_type, saved, Column::Main);
         }
 
+        std::optional<Value> CallGen::Call_Async_Function(const Symbol& target,
+                                                          const nodes::FuncDecl& declaration,
+                                                          const std::vector<const nodes::Expr*>& args)
+        {
+            Context& ctx = __Fn.Ctx();
+            if (!args.empty() || !declaration.params.empty())
+            {
+                ctx.Error("funções async com parâmetros ainda não são suportadas pelo backend Windows x86-64");
+                return std::nullopt;
+            }
+
+            TypeInfo result_type = declaration.return_type
+                                       ? ctx.types.From_Type(*declaration.return_type)
+                                       : TypeInfo::Primitive(LexerIds::VOID);
+            TypeLayout result_layout = Layout_Of(result_type);
+            if (!result_layout.Is_Void() &&
+                (result_layout.klass != ValueClass::Integer || result_layout.size > 4))
+            {
+                ctx.Error("funções async no backend Windows x86-64 só podem retornar void ou valores inteiros "
+                          "de até 32 bits");
+                return std::nullopt;
+            }
+
+            std::vector<Reg> saved = Save_Temporaries({});
+            __Fn.Temps().Release_All();
+            for (Reg reg : saved)
+            {
+                __Fn.Temps().Reserve(reg);
+            }
+
+            TypeInfo promise_type = TypeInfo::Promise(result_type);
+            std::optional<Value> promise = __Expr.Acquire_Value(promise_type, Pointer_Layout());
+            if (!promise)
+            {
+                return std::nullopt;
+            }
+
+            Emitter& emitter = __Fn.Emit();
+            emitter.Emit(opcodes::task_create,
+                         {Operand::Register(promise->reg), Operand::Label(ctx.Function_Label(target))});
+            emitter.Emit(opcodes::task_start, {Operand::Register(promise->reg)});
+
+            for (auto it = saved.rbegin(); it != saved.rend(); ++it)
+            {
+                emitter.Emit(opcodes::pop, {Operand::Register(*it)});
+            }
+            return promise;
+        }
+
         std::optional<Value> CallGen::Call_Syscall(const builtins::Syscall& syscall,
                                                    const std::vector<const nodes::Expr*>& args)
         {
             const std::string name = std::string(builtins::kSystemNamespace) + "." + syscall.name;
             if (syscall.result.is_promise)
             {
-                __Fn.Ctx().Error("syscall assíncrona ainda não suportada pelo gerador de bytecode: " + name);
+                __Fn.Ctx().Error("promise retornada por syscall ainda não é suportada pelo backend Windows x86-64: " +
+                                 name);
                 return std::nullopt;
             }
             if (args.size() != syscall.count)

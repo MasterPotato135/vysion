@@ -86,4 +86,8 @@ Vysion is currently in early development.
 
 The compiler infrastructure, lexer, parser, and language design are under construction. Language features and implementation details may change as the project evolves.
 
+## Async/await status
+
+The Windows x86-64 backend supports `async` functions with no parameters and `void` or integer results up to 32 bits. Calls start a native thread and return a `promise<T>` handle; `await` blocks until completion and reads the result. Promises can be awaited repeatedly; their thread handles currently remain open until process exit. Async syscalls, parameters, and wider or non-integer results are not supported yet and are reported during bytecode generation.
+
 **The ultimate goal is simple: write once, compile to portable bytecode, and build natively for the target platform.**

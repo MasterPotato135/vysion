@@ -14,7 +14,7 @@ namespace vysionc
             // live in the syscall convention registers.
             std::vector<InstructionSpec> Build_Table()
             {
-                const size_t count = static_cast<size_t>(opcodes::sys_debug_getprocess) + 1;
+                const size_t count = kOpcodeCount;
                 std::vector<InstructionSpec> table(count);
 
                 for (size_t i = 0; i < count; ++i)
@@ -215,7 +215,14 @@ namespace vysionc
 
         const InstructionSpec& Spec_Of(opcodes op)
         {
-            return Table()[static_cast<size_t>(op)];
+            const size_t index = static_cast<size_t>(op);
+            const std::vector<InstructionSpec>& table = Table();
+            if (index >= table.size())
+            {
+                static const InstructionSpec invalid_spec;
+                return invalid_spec;
+            }
+            return table[index];
         }
 
         uint32_t Operand_Size(OperandKind kind)

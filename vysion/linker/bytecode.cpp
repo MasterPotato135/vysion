@@ -9,7 +9,6 @@ namespace vysionc
             constexpr char kMagic[4] = {'V', 'Y', 'S', 'N'};
             constexpr uint16_t kVersion = 1;
             constexpr uint8_t kFlagHasEntry = 0x01;
-            constexpr uint16_t kOpcodeCount = static_cast<uint16_t>(opcodes::sys_debug_getprocess) + 1;
 
             // Sequential little-endian reader with bounds checks.
             class ByteReader

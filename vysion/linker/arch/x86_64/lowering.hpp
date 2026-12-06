@@ -61,6 +61,13 @@ namespace vysionc
                 bool Emit_Exit(bytegen::Reg reg);
                 bool Emit_Syscall(opcodes op);
                 bool Emit_Import_Call(opcodes op);
+                bool Emit_Task_Create(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Task_Start(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Await(uint32_t index, const std::vector<DecodedOperand>& operands);
+                void Emit_Abort_If_Zero(Gpr value, uint32_t owner);
+                void Emit_Abort_If_Equal(Gpr value, int32_t expected, uint32_t owner);
+                uint32_t Reserve_Import_Stack(uint32_t extra_bytes);
+                void Call_Import_Reserved(uint32_t slot, uint32_t reserve);
                 void Call_Import(uint32_t slot);
                 void Emit_Compare(uint32_t index, bool fused);
                 void Emit_Alu(bytegen::Reg target, bytegen::Reg source, Encoding pair);
@@ -92,6 +99,7 @@ namespace vysionc
                 uint32_t __Depth = 0;
                 uint32_t __Frame = 0;
                 uint32_t __Arguments = 0;
+                uint32_t __Next_Local_Label = 0;
             };
         }
     }

@@ -64,6 +64,10 @@ namespace vysionc
                 unknown.klass = ValueClass::Aggregate;
                 return unknown;
             }
+            if (type.is_promise)
+            {
+                return Pointer_Layout();
+            }
             // References, arrays and class instances are 64-bit pointers.
             if (type.is_null || type.pointers > 0 || type.references > 0 || type.arrays > 0 || type.klass != nullptr)
             {

@@ -1,8 +1,3 @@
-/*
-    NODE,
-    NAMESPACE_ACCESS,
-*/
-
 #include <ast/ast_funcs.hpp>
 #include <parser/parserTypes.hpp>
 

@@ -94,6 +94,11 @@ namespace vysionc
                     return op == opcodes::jmp || op == opcodes::jz || op == opcodes::jnz || op == opcodes::call;
                 }
 
+                bool Is_Task_Operation(opcodes op)
+                {
+                    return op == opcodes::task_create || op == opcodes::task_start || op == opcodes::await;
+                }
+
                 bool Is_System(opcodes op)
                 {
                     return static_cast<uint16_t>(op) >= static_cast<uint16_t>(opcodes::sys_getcursor);
@@ -118,6 +123,7 @@ namespace vysionc
                         case opcodes::enter:
                         case opcodes::leave:
                         case opcodes::ret:
+                        case opcodes::async_ret:
                         case opcodes::arg:
                         case opcodes::call:
                         case opcodes::jmp:
@@ -210,6 +216,21 @@ namespace vysionc
                         __As.Resolve_Branches();
                         out.bytes = __As.Bytes();
                         out.references = __As.References();
+                        for (Reference& reference : out.references)
+                        {
+                            if (reference.kind == ReferenceKind::CodeLabel)
+                            {
+                                uint32_t target = __As.Label_Position(reference.index);
+                                if (target == kNone)
+                                {
+                                    __Environment.diagnostics.Error("referência para função async inválida");
+                                    return false;
+                                }
+                                reference.kind = ReferenceKind::Section;
+                                reference.index = static_cast<uint32_t>(bytegen::SectionKind::Code);
+                                reference.addend = target;
+                            }
+                        }
                         out.entry = __Entry_Position;
                         return true;
                     }
@@ -303,6 +324,18 @@ namespace vysionc
                         __Target[i] = target;
                         is_target[target] = 1;
                     }
+                    else if (inst.op == opcodes::task_create)
+                    {
+                        uint32_t target = Index_Of(static_cast<uint64_t>(inst.operands[1].value));
+                        if (target == kNone || target >= count)
+                        {
+                            __Environment.diagnostics.Error("task_create aponta para uma função inválida");
+                            ok = false;
+                            continue;
+                        }
+                        __Target[i] = target;
+                        is_target[target] = 1;
+                    }
 
                     if (inst.op == opcodes::enter)
                     {
@@ -372,7 +405,7 @@ namespace vysionc
 
             bool Lowering::Is_Supported(const Instruction& inst, SystemCall& call)
             {
-                if (Is_Native(inst.op))
+                if (Is_Native(inst.op) || Is_Task_Operation(inst.op))
                 {
                     return true;
                 }
@@ -392,7 +425,20 @@ namespace vysionc
             {
                 const uint32_t count = Count();
                 __As.Clear();
-                __As.Reserve_Labels(count + 1);
+                uint32_t local_labels = 0;
+                for (const Instruction& inst : __Instructions)
+                {
+                    if (inst.op == opcodes::task_create || inst.op == opcodes::task_start)
+                    {
+                        ++local_labels;
+                    }
+                    else if (inst.op == opcodes::await)
+                    {
+                        local_labels += 2;
+                    }
+                }
+                __As.Reserve_Labels(count + 1 + local_labels);
+                __Next_Local_Label = count + 1;
                 __Depth = 0;
                 __Frame = 0;
                 __Arguments = 0;
@@ -507,6 +553,19 @@ namespace vysionc
                     case opcodes::ret:
                         __As.Ret();
                         return true;
+
+                    case opcodes::async_ret:
+                        __As.Ret();
+                        return true;
+
+                    case opcodes::task_create:
+                        return Emit_Task_Create(index, ops);
+
+                    case opcodes::task_start:
+                        return Emit_Task_Start(index, ops);
+
+                    case opcodes::await:
+                        return Emit_Await(index, ops);
 
                     case opcodes::arg:
                         return Emit_Argument(ops[0].reg, ops[1].value);
@@ -750,18 +809,125 @@ namespace vysionc
                 return true;
             }
 
-            // The callee needs 16-byte alignment at the call, so padding is added when the tracked
-            // depth plus the shadow space is not a multiple of 16.
-            void Lowering::Call_Import(uint32_t slot)
+            bool Lowering::Emit_Task_Create(uint32_t index, const std::vector<DecodedOperand>& operands)
             {
-                uint32_t shadow = __Environment.convention.shadow_space;
-                uint32_t pad = ((__Depth + shadow) % 16 != 0) ? 8 : 0;
-                uint32_t reserve = shadow + pad;
+                __As.Mov_Imm(Gpr::Rcx, 8, 0);
+                __As.Mov_Imm(Gpr::Rdx, 8, 0);
+                __As.Mov_Imm(Gpr::R9, 8, 0);
 
+                Reference function;
+                function.kind = ReferenceKind::CodeLabel;
+                function.index = __Target[index];
+                __As.Op_Rip(encoding::kLea, 8, Gpr::R8, false, function);
+
+                uint32_t reserve = Reserve_Import_Stack(16);
+                Mov(Gpr::R10, Gpr::Rsp);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 32);
+                __As.Mov_Imm(Gpr::R11, 4, 4);
+                __As.Op_Base(encoding::kMovStore, 4, Gpr::R11, Gpr::R10);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
+                __As.Mov_Imm(Gpr::R11, 8, 0);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R11, Gpr::R10);
+
+                SystemCall create_thread{"msvcrt.dll", "_beginthreadex", 6};
+                Call_Import_Reserved(__Environment.imports.Add(create_thread), reserve);
+                Emit_Abort_If_Zero(Gpr::Rax, index);
+                Mov(Native(operands[0].reg), Gpr::Rax);
+                return true;
+            }
+
+            bool Lowering::Emit_Task_Start(uint32_t index, const std::vector<DecodedOperand>& operands)
+            {
+                Gpr handle = Native(operands[0].reg);
+                __As.Push(handle);
+                __Depth += 8;
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::Rcx, Gpr::Rsp);
+
+                SystemCall resume_thread{"kernel32.dll", "ResumeThread", 1};
+                Call_Import(__Environment.imports.Add(resume_thread));
+                Emit_Abort_If_Equal(Gpr::Rax, -1, index);
+
+                __As.Pop(handle);
+                __Depth -= 8;
+                return true;
+            }
+
+            bool Lowering::Emit_Await(uint32_t index, const std::vector<DecodedOperand>& operands)
+            {
+                Gpr result = Native(operands[0].reg);
+                __As.Push(Gpr::R12);
+                __Depth += 8;
+                __As.Push(result);
+                __Depth += 8;
+
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::Rcx, Gpr::Rsp);
+                __As.Mov_Imm(Gpr::Rdx, 4, -1);
+                SystemCall wait_for_single_object{"kernel32.dll", "WaitForSingleObject", 2};
+                Call_Import(__Environment.imports.Add(wait_for_single_object));
+                Emit_Abort_If_Equal(Gpr::Rax, -1, index);
+
+                __As.Mov_Imm(Gpr::R10, 8, 0);
+                __As.Push(Gpr::R10);
+                __Depth += 8;
+                Mov(Gpr::R10, Gpr::Rsp);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::Rcx, Gpr::R10);
+                Mov(Gpr::Rdx, Gpr::Rsp);
+
+                SystemCall get_exit_code{"kernel32.dll", "GetExitCodeThread", 2};
+                Call_Import(__Environment.imports.Add(get_exit_code));
+                Emit_Abort_If_Zero(Gpr::Rax, index);
+                __As.Op_Base(encoding::kMovLoad, 4, Gpr::R12, Gpr::Rsp);
+
+                __As.Arith_Imm(extension::kAdd, Gpr::Rsp, 16);
+                __Depth -= 16;
+                __As.Op_Reg(encoding::kMovRegReg, 4, Gpr::R12, result, false);
+                __As.Pop(Gpr::R12);
+                __Depth -= 8;
+                return true;
+            }
+
+            void Lowering::Emit_Abort_If_Zero(Gpr value, uint32_t owner)
+            {
+                __As.Op_Reg(encoding::kTest, 4, value, value, false);
+                uint32_t success = __Next_Local_Label++;
+                __As.Jump_If(Condition::NotEqual, success, owner, __Near[owner] != 0);
+
+                __As.Mov_Imm(Gpr::Rcx, 4, 1);
+                SystemCall exit_process{"kernel32.dll", "ExitProcess", 1};
+                Call_Import(__Environment.imports.Add(exit_process));
+                __As.Ret();
+                __As.Bind(success);
+            }
+
+            void Lowering::Emit_Abort_If_Equal(Gpr value, int32_t expected, uint32_t owner)
+            {
+                __As.Mov_Imm(Gpr::R10, 4, expected);
+                __As.Op_Reg(encoding::kCmp, 4, Gpr::R10, value, false);
+                uint32_t success = __Next_Local_Label++;
+                __As.Jump_If(Condition::NotEqual, success, owner, __Near[owner] != 0);
+
+                __As.Mov_Imm(Gpr::Rcx, 4, 1);
+                SystemCall exit_process{"kernel32.dll", "ExitProcess", 1};
+                Call_Import(__Environment.imports.Add(exit_process));
+                __As.Ret();
+                __As.Bind(success);
+            }
+
+            uint32_t Lowering::Reserve_Import_Stack(uint32_t extra_bytes)
+            {
+                uint32_t reserve = __Environment.convention.shadow_space + extra_bytes;
+                uint32_t pad = ((__Depth + reserve) % 16 != 0) ? 8 : 0;
+                reserve += pad;
                 if (reserve != 0)
                 {
                     __As.Arith_Imm(extension::kSub, Gpr::Rsp, static_cast<int32_t>(reserve));
                 }
+                return reserve;
+            }
+
+            void Lowering::Call_Import_Reserved(uint32_t slot, uint32_t reserve)
+            {
                 Reference target;
                 target.kind = ReferenceKind::Import;
                 target.index = slot;
@@ -770,6 +936,13 @@ namespace vysionc
                 {
                     __As.Arith_Imm(extension::kAdd, Gpr::Rsp, static_cast<int32_t>(reserve));
                 }
+            }
+
+            // The callee needs 16-byte alignment at the call, so padding is added when the tracked
+            // depth plus the shadow space is not a multiple of 16.
+            void Lowering::Call_Import(uint32_t slot)
+            {
+                Call_Import_Reserved(slot, Reserve_Import_Stack(0));
             }
 
             // cmp a, b. Unless fused, the boolean result is written back into a.

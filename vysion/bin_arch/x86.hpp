@@ -167,7 +167,8 @@ namespace vysionc
             enum class ReferenceKind : uint8_t
             {
                 Section,
-                Import
+                Import,
+                CodeLabel
             };
 
             struct Reference

@@ -124,8 +124,13 @@ namespace vysionc
 
             fn.Locals().Pop();
             emitter.Bind(exit);
+            if (function.is_async && return_layout.Is_Void())
+            {
+                emitter.Emit(opcodes::movi,
+                             {Operand::Register(Return_Register(4, false)), Operand::Immediate(0)});
+            }
             emitter.Emit(opcodes::leave);
-            emitter.Emit(opcodes::ret);
+            emitter.Emit(function.is_async ? opcodes::async_ret : opcodes::ret);
             emitter.Patch_Word(enter_at, 0, fn.Frame().Frame_Size());
             return ok;
         }
