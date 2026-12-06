@@ -1,0 +1,100 @@
+#ifndef LINKER_X86_64_LOWERING_HPP
+#define LINKER_X86_64_LOWERING_HPP
+
+#include <array>
+#include <bytegen/diagnostics.hpp>
+#include <cstdint>
+#include <bin_arch/x86.hpp>
+#include <linker/arch/x86_64/assembler.hpp>
+#include <linker/bytecode.hpp>
+#include <linker/imports.hpp>
+#include <vector>
+
+namespace vysionc
+{
+    namespace linker
+    {
+        namespace x64
+        {
+            struct LoweringEnvironment
+            {
+                SystemCallResolver resolve;
+                CallingConvention convention;
+                ImportTable& imports;
+                bytegen::GenDiagnostics& diagnostics;
+            };
+
+            struct LoweredCode
+            {
+                std::vector<uint8_t> bytes;
+                std::vector<Reference> references;
+                uint32_t entry = 0;
+            };
+
+            class Lowering
+            {
+            public:
+                Lowering(const std::vector<Instruction>& instructions, uint32_t entry_offset, uint32_t code_size,
+                         const LoweringEnvironment& environment);
+
+                bool Run(LoweredCode& out);
+
+            private:
+                static constexpr uint32_t kNone = 0xFFFFFFFFu;
+
+                uint32_t Count() const;
+                uint32_t Index_Of(uint64_t offset) const;
+                uint32_t Thread(uint32_t target) const;
+                int32_t Local(int64_t offset) const;
+
+                bool Analyze();
+                bool Is_Supported(const Instruction& inst, SystemCall& call);
+                bool Emit_All();
+                bool Emit_Entry();
+                bool Emit(uint32_t index);
+
+                bool Emit_Enter(uint32_t index, int64_t frame);
+                bool Emit_Argument(bytegen::Reg reg, int64_t position);
+                bool Emit_Global_Load(bytegen::Reg reg, const DecodedOperand& source);
+                bool Emit_Global_Store(const DecodedOperand& target, bytegen::Reg source);
+                bool Emit_Address_Load(bytegen::Reg reg, const DecodedOperand& source);
+                bool Emit_Exit(bytegen::Reg reg);
+                bool Emit_Syscall(opcodes op);
+                bool Emit_Import_Call(opcodes op);
+                void Call_Import(uint32_t slot);
+                void Emit_Compare(uint32_t index, bool fused);
+                void Emit_Alu(bytegen::Reg target, bytegen::Reg source, Encoding pair);
+                void Emit_Multiply(bytegen::Reg target, bytegen::Reg source);
+                void Emit_Divide(bytegen::Reg target, bytegen::Reg source, bool remainder);
+                void Emit_Shift(bytegen::Reg target, bytegen::Reg source, uint8_t operation);
+                void Load_Immediate(bytegen::Reg reg, int64_t value);
+
+                bool Reference_Of(const DecodedOperand& operand, Reference& out);
+                Gpr Source_Aligned(bytegen::Reg target, bytegen::Reg source);
+                void Convert(Gpr dst, uint32_t dst_size, Gpr src, uint32_t src_size, bool is_signed);
+                void Mov(Gpr dst, Gpr src);
+
+                const std::vector<Instruction>& __Instructions;
+                const uint32_t __Entry_Offset;
+                const uint32_t __Code_Size;
+                LoweringEnvironment __Environment;
+
+                // Per instruction: branch target index, enter arity, skip and fusion flags, branch width.
+                std::vector<uint32_t> __Target;
+                std::vector<uint32_t> __Arity;
+                std::vector<uint8_t> __Skip;
+                std::vector<uint8_t> __Fused;
+                std::vector<uint8_t> __Near;
+
+                Assembler __As;
+                uint32_t __Main = kNone;
+                uint32_t __Entry_Position = 0;
+                uint32_t __Depth = 0;
+                uint32_t __Frame = 0;
+                uint32_t __Arguments = 0;
+            };
+        }
+    }
+}
+
+#endif

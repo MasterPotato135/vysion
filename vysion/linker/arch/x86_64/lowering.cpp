@@ -1,0 +1,949 @@
+#include <algorithm>
+#include <bytegen/instructions.hpp>
+#include <bytegen/registers.hpp>
+#include <bytegen/syscalls.hpp>
+#include <linker/arch/x86_64/lowering.hpp>
+#include <string>
+
+namespace vysionc
+{
+    namespace linker
+    {
+        namespace x64
+        {
+            namespace
+            {
+                using Reg = bytegen::Reg;
+                using Column = bytegen::Column;
+                using OperandKind = bytegen::OperandKind;
+                using SectionKind = bytegen::SectionKind;
+
+                // Vysion register columns map to fixed machine registers.
+                // Scratch registers r8 to r11 are never visible to the bytecode.
+                Gpr Native(Reg reg)
+                {
+                    switch (bytegen::Column_Of(reg))
+                    {
+                        case Column::Main:
+                            return Gpr::Rax;
+                        case Column::Second:
+                            return Gpr::Rcx;
+                        case Column::Next:
+                            return Gpr::Rdx;
+                        case Column::Base:
+                            return Gpr::Rbx;
+                        case Column::Offset:
+                            return Gpr::Rsi;
+                    }
+                    return Gpr::Rax;
+                }
+
+                // div reads rax and rdx implicitly, so their bytecode values are moved aside first.
+                Gpr Saved(Gpr reg)
+                {
+                    if (reg == Gpr::Rax)
+                    {
+                        return Gpr::R10;
+                    }
+                    if (reg == Gpr::Rdx)
+                    {
+                        return Gpr::R11;
+                    }
+                    return reg;
+                }
+
+                Condition Condition_Of(opcodes op, bool is_signed)
+                {
+                    switch (op)
+                    {
+                        case opcodes::cmpeq:
+                            return Condition::Equal;
+                        case opcodes::cmpne:
+                            return Condition::NotEqual;
+                        case opcodes::cmplt:
+                            return is_signed ? Condition::Less : Condition::Below;
+                        case opcodes::cmple:
+                            return is_signed ? Condition::LessEqual : Condition::BelowEqual;
+                        case opcodes::cmpgt:
+                            return is_signed ? Condition::Greater : Condition::Above;
+                        case opcodes::cmpge:
+                            return is_signed ? Condition::GreaterEqual : Condition::AboveEqual;
+                        default:
+                            return Condition::Equal;
+                    }
+                }
+
+                bool Is_Compare(opcodes op)
+                {
+                    switch (op)
+                    {
+                        case opcodes::cmpeq:
+                        case opcodes::cmpne:
+                        case opcodes::cmplt:
+                        case opcodes::cmple:
+                        case opcodes::cmpgt:
+                        case opcodes::cmpge:
+                            return true;
+                        default:
+                            return false;
+                    }
+                }
+
+                bool Is_Branch(opcodes op)
+                {
+                    return op == opcodes::jmp || op == opcodes::jz || op == opcodes::jnz || op == opcodes::call;
+                }
+
+                bool Is_System(opcodes op)
+                {
+                    return static_cast<uint16_t>(op) >= static_cast<uint16_t>(opcodes::sys_getcursor);
+                }
+
+                bool Is_Native(opcodes op)
+                {
+                    switch (op)
+                    {
+                        case opcodes::nop:
+                        case opcodes::movi:
+                        case opcodes::mov:
+                        case opcodes::loadlocal:
+                        case opcodes::storelocal:
+                        case opcodes::ld:
+                        case opcodes::ldi:
+                        case opcodes::wr:
+                        case opcodes::push:
+                        case opcodes::pop:
+                        case opcodes::stackfree:
+                        case opcodes::enter:
+                        case opcodes::leave:
+                        case opcodes::ret:
+                        case opcodes::arg:
+                        case opcodes::call:
+                        case opcodes::jmp:
+                        case opcodes::jz:
+                        case opcodes::jnz:
+                        case opcodes::test:
+                        case opcodes::cmpeq:
+                        case opcodes::cmpne:
+                        case opcodes::cmplt:
+                        case opcodes::cmple:
+                        case opcodes::cmpgt:
+                        case opcodes::cmpge:
+                        case opcodes::addx:
+                        case opcodes::subx:
+                        case opcodes::andx:
+                        case opcodes::orx:
+                        case opcodes::xorx:
+                        case opcodes::multx:
+                        case opcodes::divx:
+                        case opcodes::modx:
+                        case opcodes::shlx:
+                        case opcodes::shrx:
+                        case opcodes::sarx:
+                        case opcodes::neg:
+                        case opcodes::not_:
+                        case opcodes::inc:
+                        case opcodes::trunc:
+                        case opcodes::zext:
+                        case opcodes::sext:
+                            return true;
+                        default:
+                            return false;
+                    }
+                }
+
+                std::string Name_Of(opcodes op)
+                {
+                    const char* name = bytegen::Syscall_Name(op);
+                    if (name[0] != '\0')
+                    {
+                        return std::string("sys.") + name;
+                    }
+                    return "opcode " + std::to_string(static_cast<uint16_t>(op));
+                }
+            }
+
+            Lowering::Lowering(const std::vector<Instruction>& instructions, uint32_t entry_offset, uint32_t code_size,
+                               const LoweringEnvironment& environment)
+                : __Instructions(instructions),
+                  __Entry_Offset(entry_offset),
+                  __Code_Size(code_size),
+                  __Environment(environment)
+            {
+            }
+
+            bool Lowering::Run(LoweredCode& out)
+            {
+                if (!Analyze())
+                {
+                    return false;
+                }
+
+                __Main = Index_Of(__Entry_Offset);
+                if (__Main == kNone || __Main >= Count())
+                {
+                    __Environment.diagnostics.Error("ponto de entrada não corresponde a uma instrução");
+                    return false;
+                }
+
+                // Branch widths only grow, so this loop converges in at most one round per branch.
+                for (uint32_t round = 0; round <= Count() + 1; ++round)
+                {
+                    if (!Emit_All())
+                    {
+                        return false;
+                    }
+
+                    bool changed = false;
+                    for (const Branch& branch : __As.Branches())
+                    {
+                        if (!__As.Fits(branch))
+                        {
+                            __Near[branch.owner] = 1;
+                            changed = true;
+                        }
+                    }
+
+                    if (!changed)
+                    {
+                        __As.Resolve_Branches();
+                        out.bytes = __As.Bytes();
+                        out.references = __As.References();
+                        out.entry = __Entry_Position;
+                        return true;
+                    }
+                }
+
+                __Environment.diagnostics.Error("relaxamento de desvios não convergiu");
+                return false;
+            }
+
+            uint32_t Lowering::Count() const
+            {
+                return static_cast<uint32_t>(__Instructions.size());
+            }
+
+            uint32_t Lowering::Index_Of(uint64_t offset) const
+            {
+                if (offset == __Code_Size)
+                {
+                    return Count();
+                }
+                auto it = std::lower_bound(__Instructions.begin(), __Instructions.end(), offset,
+                                           [](const Instruction& inst, uint64_t value)
+                                           {
+                                               return static_cast<uint64_t>(inst.offset) < value;
+                                           });
+                if (it != __Instructions.end() && it->offset == offset)
+                {
+                    return static_cast<uint32_t>(it - __Instructions.begin());
+                }
+                return kNone;
+            }
+
+            // Follows unconditional jumps so that branches land directly on the final destination.
+            uint32_t Lowering::Thread(uint32_t target) const
+            {
+                const uint32_t count = Count();
+                for (uint32_t steps = 0; steps < count && target < count && __Instructions[target].op == opcodes::jmp;
+                     ++steps)
+                {
+                    target = __Target[target];
+                }
+                return target;
+            }
+
+            // Frame offsets are relative to the start of the frame, which sits at rbp - frame.
+            int32_t Lowering::Local(int64_t offset) const
+            {
+                return static_cast<int32_t>(offset) - static_cast<int32_t>(__Frame);
+            }
+
+            bool Lowering::Analyze()
+            {
+                const uint32_t count = Count();
+                __Target.assign(count, kNone);
+                __Arity.assign(count, 0);
+                __Skip.assign(count, 0);
+                __Fused.assign(count, 0);
+                __Near.assign(count + 1, 0);
+
+                std::vector<uint8_t> is_target(count + 1, 0);
+                bool ok = true;
+
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    const Instruction& inst = __Instructions[i];
+
+                    for (const DecodedOperand& operand : inst.operands)
+                    {
+                        if (operand.kind == OperandKind::Register && operand.reg == Reg::Flags)
+                        {
+                            __Environment.diagnostics.Error("registrador de flags não suportado pelo backend x86-64");
+                            ok = false;
+                        }
+                    }
+
+                    SystemCall call;
+                    if (!Is_Supported(inst, call))
+                    {
+                        ok = false;
+                    }
+
+                    if (Is_Branch(inst.op))
+                    {
+                        uint32_t target = Index_Of(static_cast<uint64_t>(inst.operands[0].value));
+                        if (target == kNone)
+                        {
+                            __Environment.diagnostics.Error("desvio para um endereço que não é início de instrução");
+                            ok = false;
+                            continue;
+                        }
+                        __Target[i] = target;
+                        is_target[target] = 1;
+                    }
+
+                    if (inst.op == opcodes::enter)
+                    {
+                        uint32_t arity = 0;
+                        while (i + 1 + arity < count && __Instructions[i + 1 + arity].op == opcodes::arg)
+                        {
+                            ++arity;
+                        }
+                        __Arity[i] = arity;
+                    }
+                }
+
+                if (!ok)
+                {
+                    return false;
+                }
+
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    const Instruction& inst = __Instructions[i];
+                    switch (inst.op)
+                    {
+                        case opcodes::nop:
+                            __Skip[i] = 1;
+                            break;
+
+                        case opcodes::mov:
+                            if (inst.operands[0].reg == inst.operands[1].reg)
+                            {
+                                __Skip[i] = 1;
+                            }
+                            break;
+
+                        case opcodes::jmp:
+                        case opcodes::jz:
+                        case opcodes::jnz:
+                            // A branch to the next instruction does nothing, whatever the flags.
+                            if (Thread(__Target[i]) == i + 1)
+                            {
+                                __Skip[i] = 1;
+                            }
+                            break;
+
+                        default:
+                            if (Is_Compare(inst.op) && i + 2 < count)
+                            {
+                                const Instruction& test = __Instructions[i + 1];
+                                const Instruction& branch = __Instructions[i + 2];
+                                bool pattern = test.op == opcodes::test &&
+                                               test.operands[0].reg == inst.operands[0].reg &&
+                                               (branch.op == opcodes::jz || branch.op == opcodes::jnz);
+
+                                // Fusion needs the flags to reach the branch unchanged, so no other path may enter it.
+                                if (pattern && !is_target[i + 1] && !is_target[i + 2] &&
+                                    Thread(__Target[i + 2]) != i + 3)
+                                {
+                                    __Fused[i] = 1;
+                                    __Skip[i + 1] = 1;
+                                    __Skip[i + 2] = 1;
+                                }
+                            }
+                            break;
+                    }
+                }
+                return true;
+            }
+
+            bool Lowering::Is_Supported(const Instruction& inst, SystemCall& call)
+            {
+                if (Is_Native(inst.op))
+                {
+                    return true;
+                }
+                if (inst.op == opcodes::exit || Is_System(inst.op))
+                {
+                    if (__Environment.resolve(inst.op, call))
+                    {
+                        return true;
+                    }
+                }
+                __Environment.diagnostics.Error("operação não suportada pelo backend Windows x86-64: " +
+                                                Name_Of(inst.op));
+                return false;
+            }
+
+            bool Lowering::Emit_All()
+            {
+                const uint32_t count = Count();
+                __As.Clear();
+                __As.Reserve_Labels(count + 1);
+                __Depth = 0;
+                __Frame = 0;
+                __Arguments = 0;
+
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    __As.Bind(i);
+                    if (__Skip[i])
+                    {
+                        continue;
+                    }
+                    if (!Emit(i))
+                    {
+                        return false;
+                    }
+                }
+                __As.Bind(count);
+                return Emit_Entry();
+            }
+
+            // Entry stub: aligns the stack, calls Main.main and exits the process with code 0.
+            bool Lowering::Emit_Entry()
+            {
+                const CallingConvention& convention = __Environment.convention;
+                __Entry_Position = __As.Size();
+                __Depth = 0;
+
+                // The loader enters with rsp = 8 (mod 16); this makes it 16-byte aligned.
+                __As.Arith_Imm(extension::kSub, Gpr::Rsp, static_cast<int32_t>(convention.shadow_space + 8));
+                __As.Call(__Main, Count());
+                __As.Op_Reg(encoding::kXor, 4, convention.arguments[0], convention.arguments[0], false);
+                return Emit_Import_Call(opcodes::exit);
+            }
+
+            bool Lowering::Emit(uint32_t index)
+            {
+                const Instruction& inst = __Instructions[index];
+                const std::vector<DecodedOperand>& ops = inst.operands;
+
+                if (Is_Compare(inst.op))
+                {
+                    Emit_Compare(index, __Fused[index] != 0);
+                    return true;
+                }
+
+                switch (inst.op)
+                {
+                    case opcodes::movi:
+                        Load_Immediate(ops[0].reg, ops[1].value);
+                        return true;
+
+                    case opcodes::mov:
+                        Convert(Native(ops[0].reg), bytegen::Bytes_Of(ops[0].reg), Native(ops[1].reg),
+                                bytegen::Bytes_Of(ops[1].reg), bytegen::Is_Signed(ops[1].reg));
+                        return true;
+
+                    case opcodes::loadlocal:
+                    {
+                        uint32_t size = bytegen::Bytes_Of(ops[0].reg);
+                        __As.Op_Rbp(encoding::kMovLoad, size, Native(ops[0].reg), size == 1, Local(ops[1].value));
+                        return true;
+                    }
+
+                    case opcodes::storelocal:
+                    {
+                        uint32_t size = bytegen::Bytes_Of(ops[1].reg);
+                        __As.Op_Rbp(encoding::kMovStore, size, Native(ops[1].reg), size == 1, Local(ops[0].value));
+                        return true;
+                    }
+
+                    case opcodes::ld:
+                        return Emit_Global_Load(ops[0].reg, ops[1]);
+
+                    case opcodes::ldi:
+                        return Emit_Address_Load(ops[0].reg, ops[1]);
+
+                    case opcodes::wr:
+                        return Emit_Global_Store(ops[0], ops[1].reg);
+
+                    case opcodes::push:
+                        __As.Push(Native(ops[0].reg));
+                        __Depth += 8;
+                        return true;
+
+                    case opcodes::pop:
+                        __As.Pop(Native(ops[0].reg));
+                        if (__Depth >= 8)
+                        {
+                            __Depth -= 8;
+                        }
+                        return true;
+
+                    case opcodes::stackfree:
+                    {
+                        uint32_t bytes = static_cast<uint32_t>(ops[0].value);
+                        __As.Arith_Imm(extension::kAdd, Gpr::Rsp, static_cast<int32_t>(bytes));
+                        __Depth = bytes > __Depth ? 0 : __Depth - bytes;
+                        return true;
+                    }
+
+                    case opcodes::enter:
+                        return Emit_Enter(index, ops[0].value);
+
+                    case opcodes::leave:
+                        __As.Leave();
+                        return true;
+
+                    case opcodes::ret:
+                        __As.Ret();
+                        return true;
+
+                    case opcodes::arg:
+                        return Emit_Argument(ops[0].reg, ops[1].value);
+
+                    case opcodes::call:
+                        __As.Call(__Target[index], index);
+                        return true;
+
+                    case opcodes::jmp:
+                        __As.Jump(Thread(__Target[index]), index, __Near[index] != 0);
+                        return true;
+
+                    case opcodes::jz:
+                        __As.Jump_If(Condition::Equal, Thread(__Target[index]), index, __Near[index] != 0);
+                        return true;
+
+                    case opcodes::jnz:
+                        __As.Jump_If(Condition::NotEqual, Thread(__Target[index]), index, __Near[index] != 0);
+                        return true;
+
+                    case opcodes::test:
+                    {
+                        uint32_t size = bytegen::Bytes_Of(ops[0].reg);
+                        __As.Op_Reg(encoding::kTest, size, Native(ops[0].reg), Native(ops[0].reg), size == 1);
+                        return true;
+                    }
+
+                    case opcodes::addx:
+                        Emit_Alu(ops[0].reg, ops[1].reg, encoding::kAdd);
+                        return true;
+
+                    case opcodes::orx:
+                        Emit_Alu(ops[0].reg, ops[1].reg, encoding::kOr);
+                        return true;
+
+                    case opcodes::andx:
+                        Emit_Alu(ops[0].reg, ops[1].reg, encoding::kAnd);
+                        return true;
+
+                    case opcodes::subx:
+                        Emit_Alu(ops[0].reg, ops[1].reg, encoding::kSub);
+                        return true;
+
+                    case opcodes::xorx:
+                        Emit_Alu(ops[0].reg, ops[1].reg, encoding::kXor);
+                        return true;
+
+                    case opcodes::multx:
+                        Emit_Multiply(ops[0].reg, ops[1].reg);
+                        return true;
+
+                    case opcodes::divx:
+                        Emit_Divide(ops[0].reg, ops[1].reg, false);
+                        return true;
+
+                    case opcodes::modx:
+                        Emit_Divide(ops[0].reg, ops[1].reg, true);
+                        return true;
+
+                    case opcodes::shlx:
+                        Emit_Shift(ops[0].reg, ops[1].reg, extension::kShiftLeft);
+                        return true;
+
+                    case opcodes::shrx:
+                        Emit_Shift(ops[0].reg, ops[1].reg, extension::kShiftRight);
+                        return true;
+
+                    case opcodes::sarx:
+                        Emit_Shift(ops[0].reg, ops[1].reg, extension::kShiftArithmeticRight);
+                        return true;
+
+                    case opcodes::neg:
+                    {
+                        uint32_t size = bytegen::Bytes_Of(ops[0].reg);
+                        __As.Op_Ext(encoding::kGroupUnary, size, extension::kNeg, Native(ops[0].reg), size == 1);
+                        return true;
+                    }
+
+                    case opcodes::not_:
+                    {
+                        uint32_t size = bytegen::Bytes_Of(ops[0].reg);
+                        __As.Op_Ext(encoding::kGroupUnary, size, extension::kNot, Native(ops[0].reg), size == 1);
+                        return true;
+                    }
+
+                    case opcodes::inc:
+                    {
+                        uint32_t size = bytegen::Bytes_Of(ops[0].reg);
+                        __As.Op_Ext(encoding::kGroupIncDec, size, extension::kIncrement, Native(ops[0].reg), size == 1);
+                        return true;
+                    }
+
+                    case opcodes::trunc:
+                    case opcodes::zext:
+                    case opcodes::sext:
+                        Convert(Native(ops[0].reg), bytegen::Bytes_Of(ops[0].reg), Native(ops[1].reg),
+                                bytegen::Bytes_Of(ops[1].reg), inst.op == opcodes::sext);
+                        return true;
+
+                    case opcodes::exit:
+                        return Emit_Exit(ops[0].reg);
+
+                    default:
+                        break;
+                }
+
+                if (Is_System(inst.op))
+                {
+                    return Emit_Syscall(inst.op);
+                }
+                __Environment.diagnostics.Error("operação não suportada pelo backend Windows x86-64: " +
+                                                Name_Of(inst.op));
+                return false;
+            }
+
+            bool Lowering::Emit_Enter(uint32_t index, int64_t frame_size)
+            {
+                // Frames are rounded to 16 bytes. "and rsp, -16" aligns the stack whatever the caller did,
+                // so the depth tracked for import calls always starts from an aligned base.
+                uint32_t frame = (static_cast<uint32_t>(frame_size) + 15u) & ~15u;
+                __As.Push(Gpr::Rbp);
+                __As.Op_Reg(encoding::kMovRegReg, 8, Gpr::Rsp, Gpr::Rbp, false);
+                if (frame != 0)
+                {
+                    __As.Arith_Imm(extension::kSub, Gpr::Rsp, static_cast<int32_t>(frame));
+                }
+                __As.Arith_Imm(extension::kAnd, Gpr::Rsp, -16);
+
+                __Frame = frame;
+                __Depth = 0;
+                __Arguments = __Arity[index];
+                return true;
+            }
+
+            // Arguments are pushed in order, so argument i sits above the others at [rbp + 16 + 8 * (n - 1 - i)].
+            bool Lowering::Emit_Argument(bytegen::Reg reg, int64_t position)
+            {
+                if (position < 0 || static_cast<uint32_t>(position) >= __Arguments)
+                {
+                    __Environment.diagnostics.Error("índice de argumento fora da assinatura da função");
+                    return false;
+                }
+                int32_t displacement = 16 + 8 * (static_cast<int32_t>(__Arguments) - 1 - static_cast<int32_t>(position));
+                uint32_t size = bytegen::Bytes_Of(reg);
+                __As.Op_Rbp(encoding::kMovLoad, size, Native(reg), size == 1, displacement);
+                return true;
+            }
+
+            bool Lowering::Emit_Global_Load(bytegen::Reg reg, const DecodedOperand& source)
+            {
+                Reference target;
+                if (!Reference_Of(source, target))
+                {
+                    return false;
+                }
+                uint32_t size = bytegen::Bytes_Of(reg);
+                __As.Op_Rip(encoding::kMovLoad, size, Native(reg), size == 1, target);
+                return true;
+            }
+
+            bool Lowering::Emit_Global_Store(const DecodedOperand& target_operand, bytegen::Reg source)
+            {
+                Reference target;
+                if (!Reference_Of(target_operand, target))
+                {
+                    return false;
+                }
+                uint32_t size = bytegen::Bytes_Of(source);
+                __As.Op_Rip(encoding::kMovStore, size, Native(source), size == 1, target);
+                return true;
+            }
+
+            bool Lowering::Emit_Address_Load(bytegen::Reg reg, const DecodedOperand& source)
+            {
+                if (!source.is_reference)
+                {
+                    Load_Immediate(reg, source.value);
+                    return true;
+                }
+                Reference target;
+                if (!Reference_Of(source, target))
+                {
+                    return false;
+                }
+                __As.Op_Rip(encoding::kLea, 8, Native(reg), false, target);
+                return true;
+            }
+
+            bool Lowering::Emit_Exit(bytegen::Reg reg)
+            {
+                Gpr first = __Environment.convention.arguments[0];
+                Convert(first, 8, Native(reg), bytegen::Bytes_Of(reg), bytegen::Is_Signed(reg));
+                return Emit_Import_Call(opcodes::exit);
+            }
+
+            bool Lowering::Emit_Syscall(opcodes op)
+            {
+                SystemCall call;
+                if (!__Environment.resolve(op, call))
+                {
+                    __Environment.diagnostics.Error("chamada de sistema sem correspondência no alvo: " + Name_Of(op));
+                    return false;
+                }
+
+                const CallingConvention& convention = __Environment.convention;
+                if (call.arity > convention.arguments.size())
+                {
+                    __Environment.diagnostics.Error("chamada de sistema com mais argumentos que o alvo aceita: " +
+                                                    Name_Of(op));
+                    return false;
+                }
+
+                // The bytecode passes arguments in main, second, next and offset. Moving them in
+                // descending order keeps each source alive until it has been read.
+                for (uint32_t i = call.arity; i-- > 0;)
+                {
+                    Mov(convention.arguments[i], Native(bytegen::Argument_Register(i)));
+                }
+
+                uint32_t slot = __Environment.imports.Add(call);
+                Call_Import(slot);
+                return true;
+            }
+
+            bool Lowering::Emit_Import_Call(opcodes op)
+            {
+                SystemCall call;
+                if (!__Environment.resolve(op, call))
+                {
+                    __Environment.diagnostics.Error("chamada de sistema sem correspondência no alvo: " + Name_Of(op));
+                    return false;
+                }
+                Call_Import(__Environment.imports.Add(call));
+                return true;
+            }
+
+            // The callee needs 16-byte alignment at the call, so padding is added when the tracked
+            // depth plus the shadow space is not a multiple of 16.
+            void Lowering::Call_Import(uint32_t slot)
+            {
+                uint32_t shadow = __Environment.convention.shadow_space;
+                uint32_t pad = ((__Depth + shadow) % 16 != 0) ? 8 : 0;
+                uint32_t reserve = shadow + pad;
+
+                if (reserve != 0)
+                {
+                    __As.Arith_Imm(extension::kSub, Gpr::Rsp, static_cast<int32_t>(reserve));
+                }
+                Reference target;
+                target.kind = ReferenceKind::Import;
+                target.index = slot;
+                __As.Call_Rip(target);
+                if (reserve != 0)
+                {
+                    __As.Arith_Imm(extension::kAdd, Gpr::Rsp, static_cast<int32_t>(reserve));
+                }
+            }
+
+            // cmp a, b. Unless fused, the boolean result is written back into a.
+            void Lowering::Emit_Compare(uint32_t index, bool fused)
+            {
+                const Instruction& inst = __Instructions[index];
+                Reg target = inst.operands[0].reg;
+                uint32_t size = bytegen::Bytes_Of(target);
+                Gpr rhs = Source_Aligned(target, inst.operands[1].reg);
+
+                __As.Op_Reg(encoding::kCmp, size, rhs, Native(target), size == 1);
+                Condition condition = Condition_Of(inst.op, bytegen::Is_Signed(target));
+
+                if (fused)
+                {
+                    const Instruction& branch = __Instructions[index + 2];
+                    bool jump_when_true = branch.op == opcodes::jnz;
+                    __As.Jump_If(jump_when_true ? condition : Negate(condition), Thread(__Target[index + 2]), index,
+                                 __Near[index] != 0);
+                    return;
+                }
+
+                __As.Setcc(condition, Native(target));
+                Convert(Native(target), size, Native(target), 1, false);
+            }
+
+            void Lowering::Emit_Alu(bytegen::Reg target, bytegen::Reg source, Encoding pair)
+            {
+                uint32_t size = bytegen::Bytes_Of(target);
+                Gpr rhs = Source_Aligned(target, source);
+                __As.Op_Reg(pair, size, rhs, Native(target), size == 1);
+            }
+
+            // imul computes the low bits identically for any width, so it always uses at least 32 bits.
+            void Lowering::Emit_Multiply(bytegen::Reg target, bytegen::Reg source)
+            {
+                uint32_t size = bytegen::Bytes_Of(target);
+                Gpr rhs = Source_Aligned(target, source);
+                __As.Op_Reg(encoding::kImul, size < 4 ? 4 : size, Native(target), rhs, false);
+            }
+
+            // Division uses rax and rdx, so the operation runs in 64 bits and both
+            // registers are restored afterwards.
+            void Lowering::Emit_Divide(bytegen::Reg target, bytegen::Reg source, bool remainder)
+            {
+                Gpr dst = Native(target);
+                uint32_t size = bytegen::Bytes_Of(target);
+                bool is_signed = bytegen::Is_Signed(target);
+
+                Mov(Gpr::R10, Gpr::Rax);
+                Mov(Gpr::R11, Gpr::Rdx);
+
+                Convert(Gpr::R9, 8, Saved(Native(source)), bytegen::Bytes_Of(source), is_signed);
+                Convert(Gpr::Rax, 8, Saved(dst), size, is_signed);
+
+                if (is_signed)
+                {
+                    __As.Cqo();
+                    __As.Op_Ext(encoding::kGroupUnary, 8, extension::kIdiv, Gpr::R9, false);
+                }
+                else
+                {
+                    __As.Op_Reg(encoding::kXor, 4, Gpr::Rdx, Gpr::Rdx, false);
+                    __As.Op_Ext(encoding::kGroupUnary, 8, extension::kDiv, Gpr::R9, false);
+                }
+
+                Mov(Gpr::R8, remainder ? Gpr::Rdx : Gpr::Rax);
+                Mov(Gpr::Rax, Gpr::R10);
+                Mov(Gpr::Rdx, Gpr::R11);
+                Convert(dst, size, Gpr::R8, 8, is_signed);
+            }
+
+            // Shifts by a register need the count in cl, so rcx is borrowed unless it already holds the count.
+            void Lowering::Emit_Shift(bytegen::Reg target, bytegen::Reg source, uint8_t operation)
+            {
+                Gpr dst = Native(target);
+                Gpr count = Native(source);
+                uint32_t size = bytegen::Bytes_Of(target);
+                bool byte = size == 1;
+
+                if (count == Gpr::Rcx)
+                {
+                    __As.Op_Ext(encoding::kGroupShift, size, operation, dst, byte);
+                    return;
+                }
+
+                if (dst == Gpr::Rcx)
+                {
+                    Mov(Gpr::R10, count);
+                    Mov(Gpr::R11, Gpr::Rcx);
+                    Mov(Gpr::Rcx, Gpr::R10);
+                    __As.Op_Ext(encoding::kGroupShift, size, operation, Gpr::R11, byte);
+                    Mov(Gpr::Rcx, Gpr::R11);
+                    return;
+                }
+
+                Mov(Gpr::R11, Gpr::Rcx);
+                Mov(Gpr::Rcx, count);
+                __As.Op_Ext(encoding::kGroupShift, size, operation, dst, byte);
+                Mov(Gpr::Rcx, Gpr::R11);
+            }
+
+            void Lowering::Load_Immediate(bytegen::Reg reg, int64_t value)
+            {
+                Gpr dst = Native(reg);
+                if (value == 0)
+                {
+                    // Flags are only read by a branch or setcc directly after a compare, never after movi.
+                    __As.Op_Reg(encoding::kXor, 4, dst, dst, false);
+                    return;
+                }
+                __As.Mov_Imm(dst, bytegen::Bytes_Of(reg), value);
+            }
+
+            bool Lowering::Reference_Of(const DecodedOperand& operand, Reference& out)
+            {
+                if (!operand.is_reference ||
+                    (operand.section != SectionKind::Data && operand.section != SectionKind::ReadOnly))
+                {
+                    __Environment.diagnostics.Error("acesso de memória fora das seções de dados suportadas");
+                    return false;
+                }
+                out = Reference{};
+                out.kind = ReferenceKind::Section;
+                out.index = static_cast<uint32_t>(operand.section);
+                out.addend = operand.section_offset;
+                return true;
+            }
+
+            // Returns the register holding the source with the width of the target.
+            Gpr Lowering::Source_Aligned(bytegen::Reg target, bytegen::Reg source)
+            {
+                if (bytegen::Bytes_Of(target) == bytegen::Bytes_Of(source))
+                {
+                    return Native(source);
+                }
+                Convert(Gpr::R11, bytegen::Bytes_Of(target), Native(source), bytegen::Bytes_Of(source),
+                        bytegen::Is_Signed(source));
+                return Gpr::R11;
+            }
+
+            // Copies src into dst at the destination width, extending by the source sign when widening.
+            void Lowering::Convert(Gpr dst, uint32_t dst_size, Gpr src, uint32_t src_size, bool is_signed)
+            {
+                if (dst_size <= src_size)
+                {
+                    if (dst != src)
+                    {
+                        __As.Op_Reg(encoding::kMovStore, dst_size, src, dst, dst_size == 1 || src_size == 1);
+                    }
+                    return;
+                }
+
+                if (src_size == 4)
+                {
+                    if (is_signed)
+                    {
+                        __As.Op_Reg(encoding::kMovsxd, 8, dst, src, false);
+                    }
+                    else
+                    {
+                        // Writing a 32-bit register zero-extends it to 64 bits.
+                        __As.Op_Reg(encoding::kMovRegReg, 4, src, dst, false);
+                    }
+                    return;
+                }
+
+                if (src_size == 1)
+                {
+                    const Encoding pair = is_signed ? encoding::kMovsxByte : encoding::kMovzxByte;
+                    __As.Op_Reg(pair, dst_size, dst, src, true);
+                }
+                else
+                {
+                    const Encoding pair = is_signed ? encoding::kMovsxWord : encoding::kMovzxWord;
+                    __As.Op_Reg(pair, dst_size, dst, src, false);
+                }
+            }
+
+            void Lowering::Mov(Gpr dst, Gpr src)
+            {
+                if (dst != src)
+                {
+                    __As.Op_Reg(encoding::kMovRegReg, 8, src, dst, false);
+                }
+            }
+        }
+    }
+}
