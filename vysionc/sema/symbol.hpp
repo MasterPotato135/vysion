@@ -2,6 +2,7 @@
 #define SEMA_SYMBOL_HPP
 
 #include <ast/nodes.hpp>
+#include <builtins/syscalls.hpp>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,9 @@ namespace vysionc
         // Função cuja chamada é permitida em inicialização de variável global.
         bool is_constant = false;
 
+        // Syscall nativa quando a função pertence ao namespace built-in system.
+        const builtins::Syscall* builtin = nullptr;
+
         // Classe que declara este membro (nullptr para declarações de escopo global).
         const Symbol* owner = nullptr;
 
@@ -42,6 +46,8 @@ namespace vysionc
         // Classes base já resolvidas (preenchido pelo vínculo de herança).
         std::vector<const Symbol*> bases;
 
+        // Namespace: a name with members but not a type (e.g. the built-in system).
+        bool Is_Namespace() const;
         bool Is_Type() const;
         bool Is_Function() const;
         bool Is_Variable() const;

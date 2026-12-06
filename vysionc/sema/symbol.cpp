@@ -2,9 +2,14 @@
 
 namespace vysionc
 {
+    bool Symbol::Is_Namespace() const
+    {
+        return kind == vysionc::AstIds::NAMESPACE_DECL;
+    }
+
     bool Symbol::Is_Type() const
     {
-        return body != nullptr;
+        return body != nullptr && !Is_Namespace();
     }
 
     bool Symbol::Is_Function() const

@@ -1135,7 +1135,7 @@ namespace vysionc
         Expr_Result result;
 
         const Symbol* klass = nullptr;
-        if(object.symbols.size() == 1 && object.symbols[0]->Is_Type())
+        if(object.symbols.size() == 1 && (object.symbols[0]->Is_Type() || object.symbols[0]->Is_Namespace()))
         {
             klass = object.symbols[0];
         }

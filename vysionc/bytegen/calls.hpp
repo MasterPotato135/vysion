@@ -2,6 +2,7 @@
 #define BYTEGEN_CALLS_HPP
 
 #include <ast/nodes.hpp>
+#include <builtins/syscalls.hpp>
 #include <bytegen/expressions.hpp>
 #include <bytegen/functions.hpp>
 #include <gen/opcodes.hpp>
@@ -26,16 +27,18 @@ namespace vysionc
                                                const std::vector<const nodes::Expr*>& args,
                                                const nodes::node& origin);
 
-            // Arguments (up to 4) go to the syscall convention registers.
-            std::optional<Value> Call_Syscall(opcodes op, const std::vector<const nodes::Expr*>& args,
-                                              const TypeLayout& result, const TypeInfo& result_type);
+            // Built-in syscall (system.<name>): each argument goes to the register the
+            // documentation assigns to it, and the result is read from its result register.
+            std::optional<Value> Call_Syscall(const builtins::Syscall& syscall,
+                                              const std::vector<const nodes::Expr*>& args);
 
         private:
             std::optional<std::vector<Value>> Evaluate_Arguments(const std::vector<const nodes::Expr*>& args,
                                                                  const std::vector<TypeLayout>& expected);
             std::vector<Reg> Save_Temporaries(const std::vector<Value>& arguments);
+            // Copies the result from the given column (main for functions, next/main for syscalls).
             std::optional<Value> Collect_Result(const TypeLayout& result, const TypeInfo& result_type,
-                                                const std::vector<Reg>& saved);
+                                                const std::vector<Reg>& saved, Column column);
 
             FunctionState& __Fn;
             ExpressionGen& __Expr;

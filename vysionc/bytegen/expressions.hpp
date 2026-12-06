@@ -56,6 +56,9 @@ namespace vysionc
             // Stores to a local or global variable. The value is converted in place to the variable's type.
             bool Store_Variable(const std::string& name, Value& value, const nodes::node& origin);
 
+            // True when the expression names a single variable (the target of a mut argument).
+            bool Simple_Variable(const nodes::Expr& expr, std::string& name);
+
         private:
             std::optional<Value> Literal(const nodes::ValueExpr& literal);
             std::optional<Value> Binary(const nodes::Binary& expr);

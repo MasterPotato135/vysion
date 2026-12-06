@@ -8,8 +8,36 @@ namespace vysionc
     {
         namespace
         {
-            constexpr uint32_t kSyscallArgumentLimit = 4;
             constexpr uint32_t kSlotBytes = 8;
+        }
+
+        namespace
+        {
+            // Source-level type of a syscall parameter or result.
+            TypeInfo Syscall_Type(builtins::Kind kind)
+            {
+                switch (kind)
+                {
+                    case builtins::Kind::Void:      return TypeInfo::Primitive(LexerIds::VOID);
+                    case builtins::Kind::Int:       return TypeInfo::Primitive(LexerIds::INT);
+                    case builtins::Kind::UInt:      return TypeInfo::Primitive(LexerIds::UINT);
+                    case builtins::Kind::Long:      return TypeInfo::Primitive(LexerIds::LONG);
+                    case builtins::Kind::Boolean:   return TypeInfo::Primitive(LexerIds::BOOLEAN);
+                    case builtins::Kind::CharArray:
+                    {
+                        TypeInfo type = TypeInfo::Primitive(LexerIds::CHAR);
+                        type.arrays = 1;
+                        return type;
+                    }
+                    case builtins::Kind::Pointer:
+                    {
+                        TypeInfo type = TypeInfo::Primitive(LexerIds::VOID);
+                        type.pointers = 1;
+                        return type;
+                    }
+                }
+                return TypeInfo::Unknown();
+            }
         }
 
         CallGen::CallGen(FunctionState& fn, ExpressionGen& expr) : __Fn(fn), __Expr(expr)
@@ -20,6 +48,12 @@ namespace vysionc
                                                     const std::vector<const nodes::Expr*>& args,
                                                     const nodes::node& /*origin*/)
         {
+            // Built-in syscalls (system.<name>) have no body: they become machine instructions.
+            if (target.builtin != nullptr)
+            {
+                return Call_Syscall(*target.builtin, args);
+            }
+
             Context& ctx = __Fn.Ctx();
             const nodes::FuncDecl* declaration = target.Function();
             if (declaration == nullptr)
@@ -77,21 +111,54 @@ namespace vysionc
             {
                 return_type = ctx.types.From_Type(*declaration->return_type);
             }
-            return Collect_Result(Layout_Of(return_type), return_type, saved);
+            return Collect_Result(Layout_Of(return_type), return_type, saved, Column::Main);
         }
 
-        std::optional<Value> CallGen::Call_Syscall(opcodes op, const std::vector<const nodes::Expr*>& args,
-                                                   const TypeLayout& result, const TypeInfo& result_type)
+        std::optional<Value> CallGen::Call_Syscall(const builtins::Syscall& syscall,
+                                                   const std::vector<const nodes::Expr*>& args)
         {
-            if (args.size() > kSyscallArgumentLimit)
+            const std::string name = std::string(builtins::kSystemNamespace) + "." + syscall.name;
+            if (args.size() != syscall.count)
             {
-                __Fn.Ctx().Error("syscall com mais de 4 argumentos");
+                __Fn.Ctx().Error("número de argumentos inválido em " + name);
                 return std::nullopt;
             }
 
-            // Syscalls receive 64-bit unsigned arguments in the convention registers.
-            std::vector<TypeLayout> expected(args.size(), Primitive_Layout(LexerIds::ULONG));
-            std::optional<std::vector<Value>> values = Evaluate_Arguments(args, expected);
+            // Inputs are passed in their registers. A mut argument is an output register: the
+            // argument must name a variable, which receives the register value after the call.
+            std::vector<const nodes::Expr*> inputs;
+            std::vector<size_t> input_index;
+            std::vector<size_t> outputs;
+            std::vector<std::string> output_names;
+            for (size_t i = 0; i < args.size(); ++i)
+            {
+                const builtins::Parameter& parameter = syscall.params[i];
+                if (!parameter.is_mut)
+                {
+                    inputs.push_back(args[i]);
+                    input_index.push_back(i);
+                    continue;
+                }
+                if (std::string(parameter.reg) == "flag")
+                {
+                    __Fn.Ctx().Error(name + " devolve '" + parameter.name + "' pelo registrador de flags, "
+                                     "que ainda não tem leitura no backend x86-64");
+                    return std::nullopt;
+                }
+                std::string variable;
+                if (!__Expr.Simple_Variable(*args[i], variable))
+                {
+                    __Fn.Ctx().Error("argumento mut '" + std::string(parameter.name) + "' de " + name +
+                                     " precisa ser uma variável");
+                    return std::nullopt;
+                }
+                outputs.push_back(i);
+                output_names.push_back(variable);
+            }
+
+            // Syscall registers are 64-bit, so every input is evaluated as an unsigned long.
+            std::vector<TypeLayout> expected(inputs.size(), Primitive_Layout(LexerIds::ULONG));
+            std::optional<std::vector<Value>> values = Evaluate_Arguments(inputs, expected);
             if (!values)
             {
                 return std::nullopt;
@@ -104,14 +171,91 @@ namespace vysionc
             }
             __Fn.Temps().Release_All();
 
-            // Pops in reverse order so each argument lands in its register.
-            for (size_t i = values->size(); i-- > 0;)
+            for (size_t k = values->size(); k-- > 0;)
             {
-                __Fn.Emit().Emit(opcodes::pop, {Operand::Register(Argument_Register(static_cast<uint32_t>(i)))});
+                Reg destination = Reg::None;
+                if (!Parse_Register(syscall.params[input_index[k]].reg, destination))
+                {
+                    __Fn.Ctx().Error("registrador inválido na definição de " + name);
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::pop, {Operand::Register(destination)});
             }
 
-            __Fn.Emit().Emit(op);
-            return Collect_Result(result, result_type, saved);
+            __Fn.Emit().Emit(syscall.op);
+
+            // Read the outputs right after the syscall, while the saved registers are still reserved.
+            for (Reg reg : saved)
+            {
+                __Fn.Temps().Reserve(reg);
+            }
+            auto capture = [&](const builtins::Kind kind, const char* register_name) -> std::optional<Value>
+            {
+                TypeInfo type = Syscall_Type(kind);
+                TypeLayout layout = Layout_Of(type);
+                Reg source = Reg::None;
+                if (!Parse_Register(register_name, source))
+                {
+                    __Fn.Ctx().Error("registrador inválido na definição de " + name);
+                    return std::nullopt;
+                }
+                Reg from = Register_For_Size(Column_Of(source), layout.size, layout.is_signed);
+                std::optional<Reg> destination = __Fn.Temps().Acquire(layout.size, layout.is_signed);
+                if (!destination)
+                {
+                    __Fn.Ctx().Error("sem registrador temporário para o resultado de " + name);
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::mov, {Operand::Register(*destination), Operand::Register(from)});
+                Value value;
+                value.type = type;
+                value.layout = layout;
+                value.reg = *destination;
+                value.owned = true;
+                return value;
+            };
+
+            std::optional<Value> result;
+            if (syscall.result.type != builtins::Kind::Void)
+            {
+                result = capture(syscall.result.type, "max");
+                if (!result)
+                {
+                    return std::nullopt;
+                }
+            }
+            std::vector<Value> mut_values;
+            for (size_t k = 0; k < outputs.size(); ++k)
+            {
+                const builtins::Parameter& parameter = syscall.params[outputs[k]];
+                std::optional<Value> value = capture(parameter.type, parameter.reg);
+                if (!value)
+                {
+                    return std::nullopt;
+                }
+                mut_values.push_back(*value);
+            }
+
+            for (auto it = saved.rbegin(); it != saved.rend(); ++it)
+            {
+                __Fn.Emit().Emit(opcodes::pop, {Operand::Register(*it)});
+            }
+
+            for (size_t k = 0; k < outputs.size(); ++k)
+            {
+                if (!__Expr.Store_Variable(output_names[k], mut_values[k], *args[outputs[k]]))
+                {
+                    return std::nullopt;
+                }
+            }
+
+            if (result)
+            {
+                return result;
+            }
+            Value none;
+            none.reg = Reg::None;
+            return none;
         }
 
         std::optional<std::vector<Value>> CallGen::Evaluate_Arguments(const std::vector<const nodes::Expr*>& args,
@@ -174,7 +318,7 @@ namespace vysionc
         // After the call, the return value is in main. It is copied to a new temporary
         // (never one of the saved registers) before the saved registers are restored.
         std::optional<Value> CallGen::Collect_Result(const TypeLayout& result, const TypeInfo& result_type,
-                                                     const std::vector<Reg>& saved)
+                                                     const std::vector<Reg>& saved, Column column)
         {
             Emitter& emitter = __Fn.Emit();
             for (Reg reg : saved)
@@ -196,7 +340,7 @@ namespace vysionc
                 return value;
             }
 
-            Reg return_reg = Return_Register(result.size, result.is_signed);
+            Reg return_reg = Register_For_Size(column, result.size, result.is_signed);
             if (return_reg == Reg::None)
             {
                 __Fn.Ctx().Error("tamanho de retorno sem registrador correspondente");

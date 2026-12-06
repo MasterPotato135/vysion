@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <bytegen/instructions.hpp>
 #include <bytegen/registers.hpp>
-#include <bytegen/syscalls.hpp>
+#include <builtins/syscalls.hpp>
 #include <linker/arch/x86_64/lowering.hpp>
 #include <string>
 
@@ -154,10 +154,10 @@ namespace vysionc
 
                 std::string Name_Of(opcodes op)
                 {
-                    const char* name = bytegen::Syscall_Name(op);
+                    const char* name = builtins::Name_Of(op);
                     if (name[0] != '\0')
                     {
-                        return std::string("sys.") + name;
+                        return std::string(builtins::kSystemNamespace) + "." + name;
                     }
                     return "opcode " + std::to_string(static_cast<uint16_t>(op));
                 }

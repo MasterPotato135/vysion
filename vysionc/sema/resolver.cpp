@@ -1,4 +1,5 @@
 #include <sema/resolver.hpp>
+#include <builtins/namespace.hpp>
 #include <set>
 
 namespace vysionc
@@ -97,6 +98,10 @@ namespace vysionc
         __Scopes.clear();
         __Global = Create_Scope(ScopeKind::Global, nullptr);
         __Stack.push_back(__Global);
+
+        // The built-in namespace system is always available, without import.
+        Scope* system_body = Create_Scope(ScopeKind::Global, nullptr);
+        builtins::Declare_System_Namespace(*__Global, *system_body);
     }
 
     Scope* Resolver::Global() const

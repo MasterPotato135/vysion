@@ -2,7 +2,6 @@
 #include <bytegen/expressions.hpp>
 #include <bytegen/instructions.hpp>
 #include <bytegen/layout.hpp>
-#include <bytegen/syscalls.hpp>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -840,6 +839,11 @@ namespace vysionc
             }
         }
 
+        bool ExpressionGen::Simple_Variable(const nodes::Expr& expr, std::string& name)
+        {
+            return Simple_Name(expr, name);
+        }
+
         std::optional<Value> ExpressionGen::Assignment(const nodes::AssignmentExpr& expr)
         {
             std::string name;
@@ -942,14 +946,6 @@ namespace vysionc
             for (const auto& argument : call->args)
             {
                 args.push_back(argument.get());
-            }
-
-            if (Is_Syscall_Path(path))
-            {
-                opcodes op = opcodes::nop;
-                Lookup_Syscall(path, op);
-                return __Calls->Call_Syscall(op, args, Primitive_Layout(LexerIds::ULONG),
-                                             TypeInfo::Primitive(LexerIds::ULONG));
             }
 
             const Context& ctx = __Fn.Ctx();
