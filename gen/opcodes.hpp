@@ -779,6 +779,41 @@ enum class opcodes : uint16_t
     sys_debug_getregisters,
     sys_debug_getprocess,
 
+    // ========================================
+    // SYSCALLS - DATE AND TIME
+    // ========================================
+
+    sys_date_get,
+    sys_date_gettime,
+    sys_date_getdatetime,
+    sys_date_getyear,
+    sys_date_getmonth,
+    sys_date_getday,
+    sys_date_gethour,
+    sys_date_getminute,
+    sys_date_getsecond,
+    sys_date_getmillisecond,
+    sys_date_getweekday,
+    sys_date_getyearday,
+    sys_date_getweek,
+    sys_date_getdaysinmonth,
+    sys_date_isleapyear,
+
+    // ========================================
+    // SYSCALLS - CONSOLE
+    // ========================================
+
+    sys_console_input,
+    sys_console_clear,
+    sys_console_setcolor,
+    sys_console_resetcolor,
+    sys_console_settitle,
+    sys_console_gettitle,
+    sys_console_getsize,
+    sys_console_getmode,
+    sys_console_setmode,
+    sys_console_isenabled,
+
 
 };
 

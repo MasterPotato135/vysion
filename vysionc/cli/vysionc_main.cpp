@@ -1,8 +1,8 @@
-// vysionc: compila código Vysion (.vy) para bytecode VYSN (.vys).
+// vysionc: compiles Vysion source (.vy) to VYSN bytecode (.vys).
 //
-//   vysionc -h               ajuda
-//   vysionc -v               versão
-//   vysionc build <arquivo.vy>   gera <arquivo>.vys na mesma pasta do fonte
+//   vysionc -h                    show help
+//   vysionc -v                    show version
+//   vysionc build <file.vy>       write <file>.vys next to the source
 
 #include <ast/ast.hpp>
 #include <bytegen/bytegen.hpp>
@@ -43,7 +43,7 @@ namespace
         return true;
     }
 
-    // Caminho de saída: mesma pasta e mesmo nome do fonte, com a extensão trocada por .vys.
+    // Output path: same folder and base name as the source, with the extension replaced by .vys.
     std::string Output_Path(const std::string& input)
     {
         std::size_t slash = input.find_last_of("/\\");
@@ -55,7 +55,7 @@ namespace
         return input.substr(0, dot) + ".vys";
     }
 
-    // Nome do arquivo sem pasta, usado nas mensagens de erro.
+    // File name without its folder, used in diagnostic messages.
     std::string Display_Name(const std::string& input)
     {
         std::size_t slash = input.find_last_of("/\\");
@@ -72,11 +72,11 @@ namespace
         }
         const std::string name = Display_Name(input);
 
-        // 1) Pré-processamento: remove comentários.
+        // 1) Preprocessing: strip comments.
         vysionc::preprocessor pre(source);
         const std::string clean = pre.remove_comments();
 
-        // 2) Léxico e sintaxe.
+        // 2) Lexing and parsing.
         vysionc::tokenizer lexer;
         vysionc::Tokens tokens = lexer(clean);
         vysionc::Ast ast(tokens);
@@ -88,7 +88,7 @@ namespace
         }
         auto& program = static_cast<vysionc::nodes::Program&>(*root);
 
-        // 3) Análise semântica (nome da classe, Entry Point, tipos, identificadores).
+        // 3) Semantic analysis (class name, entry point, types, identifiers).
         vysionc::Sema sema;
         sema.Set_Require_Entry_Point(true);
         const bool semantic_ok = sema.Analyze(program.declarations, input);
@@ -110,7 +110,7 @@ namespace
             return 1;
         }
 
-        // 4) Geração de bytecode.
+        // 4) Bytecode generation.
         vysionc::bytegen::ByteGen generator(sema.Get_Resolver());
         if (!generator.Generate(program))
         {
@@ -124,7 +124,7 @@ namespace
             return 1;
         }
 
-        // 5) Escrita do contêiner .vys.
+        // 5) Write the .vys container.
         const std::string output = Output_Path(input);
         std::ofstream out(output, std::ios::binary);
         if (!out)

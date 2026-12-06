@@ -1,10 +1,10 @@
-// vysion: converte bytecode VYSN (.vys) em executável nativo (.exe, Windows x86-64).
+// vysion: turns VYSN bytecode (.vys) into a native executable (.exe, Windows x86-64).
 //
-//   vysion -h                 ajuda
-//   vysion -v                 versão
-//   vysion build <arquivo.vys>  gera <arquivo>.exe na mesma pasta do bytecode
-//   vysion -c <arquivo.vys>     (ainda não implementado)
-//   vysion -asm <arquivo.vys>   (ainda não implementado)
+//   vysion -h                     show help
+//   vysion -v                     show version
+//   vysion build <file.vys>       write <file>.exe next to the bytecode
+//   vysion -c <file.vys>          (not implemented yet)
+//   vysion -asm <file.vys>        (not implemented yet)
 
 #include <bytegen/diagnostics.hpp>
 #include <linker/linker.hpp>
