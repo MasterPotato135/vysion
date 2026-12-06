@@ -152,6 +152,16 @@ namespace vysionc
     {
         //tuple | tuple<TYPE, ...>
         //^
+        // promise<TYPE> always carries its type argument.
+        if(ParserStatement::Is(T, cursor, LexerIds::PROMISE))
+        {
+            if(!ParserStatement::Is(T, cursor + 1, LexerIds::OP_LESS))
+            {
+                return false;
+            }
+            return ParserTypes::ParseTypeArgs(*this, T, cursor + 1, endptr);
+        }
+
         if(!ParserStatement::Is(T, cursor, LexerIds::TUPLE))
         {
             return false;

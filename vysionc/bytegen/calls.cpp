@@ -118,6 +118,11 @@ namespace vysionc
                                                    const std::vector<const nodes::Expr*>& args)
         {
             const std::string name = std::string(builtins::kSystemNamespace) + "." + syscall.name;
+            if (syscall.result.is_promise)
+            {
+                __Fn.Ctx().Error("syscall assíncrona ainda não suportada pelo gerador de bytecode: " + name);
+                return std::nullopt;
+            }
             if (args.size() != syscall.count)
             {
                 __Fn.Ctx().Error("número de argumentos inválido em " + name);

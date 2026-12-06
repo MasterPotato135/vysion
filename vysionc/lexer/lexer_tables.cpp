@@ -24,6 +24,15 @@ namespace vysionc
     {
         for(const auto& item : Table)
         {
+            // Operators may be multi-character (e.g. '=' -> '=='), so a
+            // partial operator is a prefix of a table entry.
+            if(item.f == Format::OPERATOR)
+            {
+                if(item.lex.size() >= s.size() && item.lex.compare(0, s.size(), s) == 0)
+                    return true;
+                continue;
+            }
+
             if(item.f != Format::KEYWORD)
                 continue;
 
@@ -202,6 +211,7 @@ namespace vysionc
         {"::", LexerIds::OP_SCOPE, Format::OPERATOR},
         {".", LexerIds::OP_MEMBER_ACCESS, Format::OPERATOR},
         {"->", LexerIds::OP_ARROW, Format::OPERATOR},
+        {"=>", LexerIds::OP_FAT_ARROW, Format::OPERATOR},
 
         {"...", LexerIds::OP_ELLIPSIS, Format::OPERATOR},
         {"..", LexerIds::OP_RANGE, Format::OPERATOR},

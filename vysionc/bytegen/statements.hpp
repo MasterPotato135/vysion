@@ -20,6 +20,7 @@ namespace vysionc
 
         private:
             bool Emit_If(const nodes::IfStatement& statement);
+            bool Emit_If_Const(const nodes::IfConstStatement& statement);
             bool Emit_While(const nodes::WhileStatement& statement);
             bool Emit_For(const nodes::ForStatement& statement);
             bool Emit_Return(const nodes::ReturnStatement& statement);

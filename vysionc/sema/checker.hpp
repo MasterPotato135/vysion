@@ -41,6 +41,7 @@ namespace vysionc
         Function_Kind kind = Function_Kind::Function;
         std::string name;
         bool is_static = false;
+        bool is_async = false;
         bool returns_void = false;
         TypeInfo return_type;
         bool has_return = false;
@@ -87,6 +88,10 @@ namespace vysionc
         void Check_Return(const nodes::ReturnStatement& statement);
         void Check_Jump(const nodes::node& statement, bool is_break);
         void Check_Condition(const nodes::Expr* condition);
+        void Check_If_Const(const nodes::IfConstStatement& statement);
+        bool Is_Constant_Expression(const nodes::node* expression);
+        bool Evaluate_Constant(const nodes::node* expression, int64_t& out, int depth = 0);
+        bool Evaluate_Constant_Binary(const nodes::Binary& binary, int64_t& out, int depth);
         void Adjust_Depth(bool is_loop, int delta);
 
         // Tipos

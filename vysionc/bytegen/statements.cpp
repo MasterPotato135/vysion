@@ -35,10 +35,9 @@ namespace vysionc
             {
                 return Emit_Block(*block);
             }
-            if (dynamic_cast<const nodes::IfConstStatement*>(&statement))
+            if (const auto* branch = dynamic_cast<const nodes::IfConstStatement*>(&statement))
             {
-                __Fn.Ctx().Error("if const ainda não suportado pelo gerador de bytecode");
-                return false;
+                return Emit_If_Const(*branch);
             }
             if (const auto* branch = dynamic_cast<const nodes::IfStatement*>(&statement))
             {
@@ -112,6 +111,27 @@ namespace vysionc
             }
             emitter.Bind(end);
             return ok;
+        }
+
+        // if const: the condition was evaluated by sema, so only the selected branch is generated.
+        // The other branches produce no code at all.
+        bool StatementGen::Emit_If_Const(const nodes::IfConstStatement& statement)
+        {
+            const std::size_t selected = statement.selected_branch;
+            if (selected == static_cast<std::size_t>(-1))
+            {
+                __Fn.Ctx().Error("if const sem ramo resolvido em tempo de compilação");
+                return false;
+            }
+            if (selected < statement.bodies.size())
+            {
+                return statement.bodies[selected] ? Emit_Block(*statement.bodies[selected]) : true;
+            }
+            if (selected == statement.conds.size() && statement.else_body)
+            {
+                return Emit_Block(*statement.else_body);
+            }
+            return true;
         }
 
         bool StatementGen::Emit_While(const nodes::WhileStatement& statement)

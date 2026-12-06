@@ -39,7 +39,16 @@ namespace vysionc
                     slot->id = vysionc::AstIds::FUNC_DECL;
                     slot->name = std::string(kSystemNamespace) + "." + syscall.name;
                     slot->is_static = true;
-                    slot->return_type = Make_Type(syscall.result.type);
+                    std::unique_ptr<nodes::Type> return_type = Make_Type(syscall.result.type);
+                    if (syscall.result.is_promise)
+                    {
+                        auto promise = std::make_unique<nodes::Type>();
+                        promise->id = vysionc::AstIds::NODE;
+                        promise->base = LexerIds::PROMISE;
+                        promise->args.push_back(std::move(return_type));
+                        return_type = std::move(promise);
+                    }
+                    slot->return_type = std::move(return_type);
 
                     for (uint8_t i = 0; i < syscall.count; ++i)
                     {

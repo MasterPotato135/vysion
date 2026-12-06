@@ -152,6 +152,8 @@ namespace vysionc
                 {"driver_getinfo", opcodes::sys_driver_getinfo, 2, {{"driver_handle", K::Int, "max", false}, {"information_buffer", K::CharArray, "nax", false}}, {K::Void}},
                 {"driver_enum", opcodes::sys_driver_enum, 1, {{"output_buffer", K::CharArray, "max", false}}, {K::Void}},
                 {"driver_ioctl", opcodes::sys_driver_ioctl, 3, {{"driver_handle", K::Int, "max", false}, {"control_code", K::UInt, "sax", false}, {"arguments", K::CharArray, "nax", false}}, {K::Void}},
+                // Appended last so Name_Of(sys_console_input) keeps returning "console_input".
+                {"input", opcodes::sys_console_input, 0, {}, {K::CharArray, true}},
                 {"cpu_getinfo", opcodes::sys_cpu_getinfo, 1, {{"cpu_information", K::CharArray, "max", false}}, {K::Void}},
                 {"cpu_getcount", opcodes::sys_cpu_getcount, 0, {}, {K::Int}},
                 {"cpu_getvendor", opcodes::sys_cpu_getvendor, 0, {}, {K::CharArray}},

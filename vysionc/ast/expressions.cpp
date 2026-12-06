@@ -111,6 +111,15 @@ namespace vysionc
                 return nullptr;
             }
         }
+        else if(Check_Token(LexerIds::PROMISE))
+        {
+            type->base = LexerIds::PROMISE;
+            Advance_Token();
+            if(!Check_Token(LexerIds::OP_LESS) || !Read_Type_Args(type->args) || type->args.size() != 1)
+            {
+                return nullptr;
+            }
+        }
         else
         {
             type->name = Read_Namespace_Access();

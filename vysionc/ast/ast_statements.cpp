@@ -288,6 +288,9 @@ namespace vysionc
                 return nullptr;
             }
             stmt->cases.push_back(std::move(match_case));
+
+            // A case body may be followed by an optional ';' (e.g. "case v => {};").
+            Match_Token(LexerIds::SEMICOLON);
         }
 
         if(!Match_Token(LexerIds::RIGHT_BRACE))
@@ -309,7 +312,7 @@ namespace vysionc
         auto match_case = std::make_unique<nodes::MatchCase>();
         match_case->id = vysionc::AstIds::MATCH_CASE;
         match_case->value = Node_Cast<nodes::Expr>(Transform_Expression());
-        if(!match_case->value || !Match_Token(LexerIds::COLON))
+        if(!match_case->value || (!Match_Token(LexerIds::OP_FAT_ARROW) && !Match_Token(LexerIds::COLON)))
         {
             __Cursor = start;
             return nullptr;

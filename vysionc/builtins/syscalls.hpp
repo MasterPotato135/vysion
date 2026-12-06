@@ -38,6 +38,7 @@ namespace vysionc
         struct Result
         {
             Kind type;
+            bool is_promise = false;    // the syscall starts an asynchronous operation: result is promise<type>
         };
 
         struct Syscall

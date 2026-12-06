@@ -311,7 +311,9 @@ namespace vysionc
             IfConstStatement();
             ~IfConstStatement();
 
-
+            // Index of the branch chosen at compile time: a condition index, conds.size() for
+            // the else body, or npos while unresolved. Written by sema, read by bytegen.
+            mutable std::size_t selected_branch = static_cast<std::size_t>(-1);
         };
 
         struct WhileStatement : Statement

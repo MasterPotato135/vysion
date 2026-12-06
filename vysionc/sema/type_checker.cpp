@@ -60,6 +60,16 @@ namespace vysionc
         return TypeInfo{};
     }
 
+    TypeInfo TypeInfo::Promise(const TypeInfo& inner)
+    {
+        TypeInfo type;
+        type.base = LexerIds::PROMISE;
+        type.is_unknown = false;
+        type.is_promise = true;
+        type.promised = std::make_shared<TypeInfo>(inner);
+        return type;
+    }
+
     TypeInfo TypeInfo::Primitive(LexerIds base)
     {
         TypeInfo type;
@@ -138,6 +148,14 @@ namespace vysionc
 
     bool TypeInfo::Same_As(const TypeInfo& other) const
     {
+        if(is_promise != other.is_promise)
+        {
+            return false;
+        }
+        if(is_promise && (!promised || !other.promised || !promised->Same_As(*other.promised)))
+        {
+            return false;
+        }
         return base == other.base && klass == other.klass &&
                pointers == other.pointers && arrays == other.arrays;
     }
@@ -157,6 +175,19 @@ namespace vysionc
                 return TypeInfo::Unknown();
             }
             result = TypeInfo::Class(klass);
+        }
+        else if(type.base == LexerIds::PROMISE)
+        {
+            if(type.args.size() != 1 || !type.args[0])
+            {
+                return TypeInfo::Unknown();
+            }
+            TypeInfo inner = From_Type(*type.args[0]);
+            if(inner.is_unknown)
+            {
+                return TypeInfo::Unknown();
+            }
+            result = TypeInfo::Promise(inner);
         }
         else if(type.base != LexerIds::UNKNOWN && type.base != LexerIds::AUTO && type.base != LexerIds::TUPLE)
         {
@@ -349,6 +380,10 @@ namespace vysionc
         if(type.is_null)
         {
             return "null";
+        }
+        if(type.is_promise && type.promised)
+        {
+            return "promise<" + To_String(*type.promised) + ">";
         }
 
         std::string text = type.klass ? type.klass->name : Primitive_Name(type.base);

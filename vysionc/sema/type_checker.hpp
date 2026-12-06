@@ -2,6 +2,7 @@
 #define SEMA_TYPE_CHECKER_HPP
 
 #include <sema/resolver.hpp>
+#include <memory>
 #include <string>
 
 namespace vysionc
@@ -19,10 +20,15 @@ namespace vysionc
         bool is_null = false;
         bool is_unknown = true;
 
+        // promise<T>: the awaited type T is kept in 'promised'.
+        bool is_promise = false;
+        std::shared_ptr<TypeInfo> promised;
+
         static TypeInfo Unknown();
         static TypeInfo Primitive(LexerIds base);
         static TypeInfo Class(const Symbol* klass);
         static TypeInfo Null();
+        static TypeInfo Promise(const TypeInfo& inner);
 
         bool Is_Pointer() const;
         bool Is_Integral() const;

@@ -182,6 +182,7 @@ namespace vysionc
         OP_SCOPE,
         OP_MEMBER_ACCESS,
         OP_ARROW,
+        OP_FAT_ARROW,
 
         OP_ELLIPSIS,
         OP_RANGE,

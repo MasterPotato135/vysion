@@ -136,6 +136,79 @@ int main(int argc, char** argv)
            Compile("public class Main { public static void main() { char[] hello = \"Hello World\"; system.console_write(hello); } }", "Main.vy"), false);
     Expect("import no topo do arquivo compila", Compile("import sys.io; public class Main { public static void main() { } }", "Main.vy"), true);
 
+    // Operators built from several characters (==, !=, <=, +=, =>).
+    Expect("equality operator compiles",
+           Compile("public class Main { public static void main() { int v = 0; if (v == 0) { } } }", "Main.vy"), true);
+    Expect("inequality operator compiles",
+           Compile("public class Main { public static void main() { int v = 0; if (v != 0) { } } }", "Main.vy"), true);
+    Expect("compound assignment compiles",
+           Compile("public class Main { public static void main() { int v = 0; v += 1; } }", "Main.vy"), true);
+
+    // if const: the condition must be a compile-time constant.
+    Expect("if const with literal compiles",
+           Compile("public class Main { public static void main() { if const (True) { } } }", "Main.vy"), true);
+    Expect("if const with const variable compiles",
+           Compile("public class Main { public static void main() { const boolean v = True; if const (v) { } } }", "Main.vy"), true);
+    Expect("if const with runtime variable -> error",
+           Compile("public class Main { public static void main() { boolean v = True; if const (v) { } } }", "Main.vy"), false,
+           "not-constant-expression");
+
+    // match: case labels must be compile-time constants; '=>' and ':' are both accepted.
+    Expect("match with constant case compiles",
+           Compile("public class Main { public static void main() { const int a = 1; int v = 0; match(v) { case a => {}; case 2 => {}; } } }", "Main.vy"), true);
+    Expect("match with runtime case value -> error",
+           Compile("public class Main { public static void main() { int v = 0; int w = 1; match(v) { case w => {}; } } }", "Main.vy"), false,
+           "not-constant-expression");
+    Expect("match with colon case still parses",
+           Compile("public class Main { public static void main() { int v = 0; match(v) { case 1: {} } } }", "Main.vy"), true);
+
+    // await: valid in any function; the operand must be a promise<T>.
+    Expect("await of an int -> type error",
+           Compile("public class Main { public static void main() { int v = 0; await v; } }", "Main.vy"), false,
+           "type-mismatch");
+
+    // if const: a non-constant condition is rejected even when another branch is taken.
+    Expect("if const folds constant arithmetic",
+           Compile("public class Main { public static void main() { if const (2 + 3 * 4 == 14) { } } }", "Main.vy"), true);
+    Expect("if const with division by zero -> error",
+           Compile("public class Main { public static void main() { const int x = 0; if const (1 / x == 1) { } } }", "Main.vy"), false,
+           "not-constant-expression");
+
+    // system.input() returns promise<char[]>; promise<T> is propagated, not converted.
+    Expect("system.input() is a promise<char[]>",
+           Compile("public class Main { public static void main() { promise<char[]> p = system.input(); } }", "Main.vy"), true);
+    Expect("system.input() is not a char[]",
+           Compile("public class Main { public static void main() { char[] v = system.input(); } }", "Main.vy"), false,
+           "type-mismatch");
+    Expect("function returning promise propagates system.input()",
+           Compile("public class Main { public static promise<char[]> func() { return system.input(); } public static void main() { } }", "Main.vy"), true);
+    Expect("plain function cannot return promise as char[]",
+           Compile("public class Main { public static char[] func() { return system.input(); } public static void main() { } }", "Main.vy"), false,
+           "type-mismatch");
+    Expect("plain function awaits system.input()",
+           Compile("public class Main { public static char[] func() { return await system.input(); } public static void main() { } }", "Main.vy"), true);
+    Expect("async function may return system.input() as char[]",
+           Compile("public class Main { public static async char[] func() { return system.input(); } public static void main() { } }", "Main.vy"), true);
+    Expect("async function returning promise<int> from char[] promise -> error",
+           Compile("public class Main { public static async int bad() { return system.input(); } public static void main() { } }", "Main.vy"), false,
+           "type-mismatch");
+
+    // async and promise<T>: calls yield promise<T>, await unwraps it.
+    const std::string async_work = "public static async int work() { return 1; }";
+    Expect("promise<int> holds an async call",
+           Compile("public class Main { " + async_work + " public static void main() { promise<int> p = work(); } }", "Main.vy"), true);
+    Expect("async call is not assignable to int",
+           Compile("public class Main { " + async_work + " public static void main() { int x = work(); } }", "Main.vy"), false,
+           "type-mismatch");
+    Expect("await of promise<int> inside async yields int",
+           Compile("public class Main { " + async_work + " public static async int chain() { promise<int> p = work(); int x = await p; return x; } public static void main() { } }", "Main.vy"), true);
+    Expect("await of a non-promise value -> error",
+           Compile("public class Main { " + async_work + " public static async int chain() { int x = 0; int y = await x; return y; } public static void main() { } }", "Main.vy"), false,
+           "type-mismatch");
+    Expect("promise<int> is not assignable to promise<boolean>",
+           Compile("public class Main { " + async_work + " public static void main() { promise<boolean> q = work(); } }", "Main.vy"), false,
+           "type-mismatch");
+
     std::cout << (failures == 0 ? "ALL OK" : "FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }

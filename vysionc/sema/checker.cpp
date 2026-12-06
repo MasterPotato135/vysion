@@ -275,6 +275,7 @@ namespace vysionc
         context.kind = Function_Kind::Function;
         context.name = function.name;
         context.is_static = function.is_static;
+        context.is_async = function.is_async;
 
         if(function.return_type)
         {
@@ -410,8 +411,11 @@ namespace vysionc
                 break;
             }
 
-            case vysionc::AstIds::IF_STATEMENT:
             case vysionc::AstIds::IF_CONST_STATEMENT:
+                Check_If_Const(static_cast<const nodes::IfConstStatement&>(statement));
+                break;
+
+            case vysionc::AstIds::IF_STATEMENT:
             {
                 const auto& branch = static_cast<const nodes::IfStatement&>(statement);
                 for(std::size_t i = 0; i < branch.conds.size(); ++i)
@@ -479,6 +483,11 @@ namespace vysionc
                         continue;
                     }
                     Analyze_Expression(match_case->value.get());
+                    if(match_case->value && !Is_Constant_Expression(match_case->value.get()))
+                    {
+                        Error(DiagnosticKind::NOT_CONSTANT_EXPRESSION, match_case->value.get(), "",
+                              "O valor de 'case' deve ser uma expressão constante.");
+                    }
                     Adjust_Depth(false, 1);
                     if(match_case->body)
                     {
@@ -541,6 +550,7 @@ namespace vysionc
         bool returns_void = function->returns_void;
         TypeInfo expected = function->return_type;
         std::string name = function->name;
+        bool is_async = function->is_async;
         function->has_return = true;
 
         if(!statement.value)
@@ -565,7 +575,14 @@ namespace vysionc
                 }
                 else
                 {
-                    Check_Assignable(value.type, expected, *statement.value, name);
+                    TypeInfo returned = value.type;
+                    // An async function returning a promise<T> resolves it: the value it returns is T.
+                    // A plain function must return promise<T> as it is.
+                    if(is_async && returned.is_promise && returned.promised && !expected.is_promise)
+                    {
+                        returned = *returned.promised;
+                    }
+                    Check_Assignable(returned, expected, *statement.value, name);
                 }
                 break;
 
@@ -610,6 +627,343 @@ namespace vysionc
 
         Error(DiagnosticKind::TYPE_MISMATCH, condition, "",
               "A condição deve ser booleana ou numérica, mas é '" + __Types.To_String(type) + "'.");
+    }
+
+    namespace
+    {
+        // Integer literal: decimal or 0x hexadecimal, with '_' separators.
+        bool Parse_Constant_Integer(const std::string& text, int64_t& out)
+        {
+            std::string clean;
+            for(char c : text)
+            {
+                if(c != '_')
+                {
+                    clean += c;
+                }
+            }
+            if(clean.empty())
+            {
+                return false;
+            }
+
+            const bool hex = clean.size() > 2 && clean[0] == '0' && (clean[1] == 'x' || clean[1] == 'X');
+            char* end = nullptr;
+            const long long value = std::strtoll(hex ? clean.c_str() + 2 : clean.c_str(), &end, hex ? 16 : 10);
+            if(end == nullptr || *end != '\0')
+            {
+                return false;
+            }
+            out = static_cast<int64_t>(value);
+            return true;
+        }
+
+        // Character literal: a single character or one of the common escape sequences.
+        bool Parse_Constant_Char(const std::string& text, int64_t& out)
+        {
+            std::string content = text;
+            if(content.size() >= 2 && content.front() == '\'' && content.back() == '\'')
+            {
+                content = content.substr(1, content.size() - 2);
+            }
+            if(content.size() == 1)
+            {
+                out = static_cast<unsigned char>(content[0]);
+                return true;
+            }
+            if(content.size() == 2 && content[0] == '\\')
+            {
+                switch(content[1])
+                {
+                    case 'n': out = '\n'; return true;
+                    case 't': out = '\t'; return true;
+                    case 'r': out = '\r'; return true;
+                    case '0': out = 0; return true;
+                    case '\\': out = '\\'; return true;
+                    case '\'': out = '\''; return true;
+                    case '"': out = '"'; return true;
+                    default: return false;
+                }
+            }
+            return false;
+        }
+
+        // Binary operator precedence, mirroring the code generator (0 = not a value operator).
+        int Constant_Precedence(LexerIds op)
+        {
+            switch(op)
+            {
+                case LexerIds::OP_LOGICAL_OR: return 1;
+                case LexerIds::OP_LOGICAL_AND: return 2;
+                case LexerIds::OP_BITWISE_OR: return 3;
+                case LexerIds::OP_BITWISE_XOR: return 4;
+                case LexerIds::OP_BITWISE_AND: return 5;
+                case LexerIds::OP_EQUAL:
+                case LexerIds::OP_NOT_EQUAL: return 6;
+                case LexerIds::OP_LESS:
+                case LexerIds::OP_GREATER:
+                case LexerIds::OP_LESS_EQUAL:
+                case LexerIds::OP_GREATER_EQUAL: return 7;
+                case LexerIds::OP_SHIFT_LEFT:
+                case LexerIds::OP_SHIFT_RIGHT: return 8;
+                case LexerIds::OP_ADD:
+                case LexerIds::OP_SUB: return 9;
+                case LexerIds::OP_MUL:
+                case LexerIds::OP_DIV:
+                case LexerIds::OP_MOD: return 10;
+                default: return 0;
+            }
+        }
+
+        // Applies one binary operator to two compile-time values. Fails on division by zero.
+        bool Apply_Constant_Operator(LexerIds op, int64_t a, int64_t b, int64_t& out)
+        {
+            switch(op)
+            {
+                case LexerIds::OP_ADD: out = a + b; return true;
+                case LexerIds::OP_SUB: out = a - b; return true;
+                case LexerIds::OP_MUL: out = a * b; return true;
+                case LexerIds::OP_DIV:
+                    if(b == 0) return false;
+                    out = a / b;
+                    return true;
+                case LexerIds::OP_MOD:
+                    if(b == 0) return false;
+                    out = a % b;
+                    return true;
+                case LexerIds::OP_BITWISE_AND: out = a & b; return true;
+                case LexerIds::OP_BITWISE_OR: out = a | b; return true;
+                case LexerIds::OP_BITWISE_XOR: out = a ^ b; return true;
+                case LexerIds::OP_SHIFT_LEFT:
+                    if(b < 0 || b > 63) return false;
+                    out = a << b;
+                    return true;
+                case LexerIds::OP_SHIFT_RIGHT:
+                    if(b < 0 || b > 63) return false;
+                    out = a >> b;
+                    return true;
+                case LexerIds::OP_EQUAL: out = a == b; return true;
+                case LexerIds::OP_NOT_EQUAL: out = a != b; return true;
+                case LexerIds::OP_LESS: out = a < b; return true;
+                case LexerIds::OP_GREATER: out = a > b; return true;
+                case LexerIds::OP_LESS_EQUAL: out = a <= b; return true;
+                case LexerIds::OP_GREATER_EQUAL: out = a >= b; return true;
+                case LexerIds::OP_LOGICAL_AND: out = (a != 0 && b != 0); return true;
+                case LexerIds::OP_LOGICAL_OR: out = (a != 0 || b != 0); return true;
+                default: return false;
+            }
+        }
+    }
+
+    // Computes the value of a compile-time constant expression.
+    // Returns false when the expression is not constant or its value cannot be computed here.
+    bool Checker::Evaluate_Constant(const nodes::node* expression, int64_t& out, int depth)
+    {
+        // Bounds the recursion, e.g. for self-referencing const declarations.
+        constexpr int kMaxDepth = 64;
+        if(!expression || depth > kMaxDepth)
+        {
+            return false;
+        }
+
+        switch(expression->id)
+        {
+            case vysionc::AstIds::INTEGER_LITERAL:
+                return Parse_Constant_Integer(static_cast<const nodes::ValueExpr&>(*expression).value, out);
+
+            case vysionc::AstIds::CHARACTER_LITERAL:
+                return Parse_Constant_Char(static_cast<const nodes::ValueExpr&>(*expression).value, out);
+
+            case vysionc::AstIds::BOOLEAN_LITERAL:
+            {
+                const std::string& text = static_cast<const nodes::ValueExpr&>(*expression).value;
+                if(text == "True" || text == "true")
+                {
+                    out = 1;
+                    return true;
+                }
+                if(text == "False" || text == "false")
+                {
+                    out = 0;
+                    return true;
+                }
+                return false;
+            }
+
+            case vysionc::AstIds::PRIMARY_EXPR:
+                return Evaluate_Constant(static_cast<const nodes::PrimaryExpr&>(*expression).value.get(), out,
+                                         depth + 1);
+
+            case vysionc::AstIds::UNARY_EXPR:
+            {
+                const auto& unary = static_cast<const nodes::UnaryExpr&>(*expression);
+                int64_t operand = 0;
+                if(!Evaluate_Constant(unary.operand.get(), operand, depth + 1))
+                {
+                    return false;
+                }
+                switch(unary.op)
+                {
+                    case LexerIds::OP_LOGICAL_NOT: out = (operand == 0); return true;
+                    case LexerIds::OP_SUB: out = -operand; return true;
+                    case LexerIds::OP_BITWISE_NOT: out = ~operand; return true;
+                    default: return false;
+                }
+            }
+
+            case vysionc::AstIds::BINARY_EXPR:
+                return Evaluate_Constant_Binary(static_cast<const nodes::Binary&>(*expression), out, depth + 1);
+
+            case vysionc::AstIds::VALUE_EXPR:
+            case vysionc::AstIds::POSTFIX_EXPR:
+            {
+                // The reference must name exactly one const variable whose initializer is constant.
+                const Expr_Result reference = Analyze_Expression(expression);
+                if(reference.symbols.size() != 1 || !reference.type.is_const)
+                {
+                    return false;
+                }
+                const Symbol* symbol = reference.symbols.front();
+                if(!symbol || !symbol->Is_Variable() || !symbol->declaration ||
+                   symbol->declaration->id != vysionc::AstIds::VAR_DECL)
+                {
+                    return false;
+                }
+                const auto& variable = static_cast<const nodes::VarDecl&>(*symbol->declaration);
+                return Evaluate_Constant(variable.init.get(), out, depth + 1);
+            }
+
+            default:
+                // Floats, strings, null, casts, sizeof and typeid are not folded yet.
+                return false;
+        }
+    }
+
+    bool Checker::Is_Constant_Expression(const nodes::node* expression)
+    {
+        int64_t ignored = 0;
+        return Evaluate_Constant(expression, ignored, 0);
+    }
+
+    // Shunting-yard evaluation of a flat operand/operator sequence, using the same precedence as codegen.
+    bool Checker::Evaluate_Constant_Binary(const nodes::Binary& binary, int64_t& out, int depth)
+    {
+        if(binary.operands.empty() || binary.ops.size() + 1 != binary.operands.size())
+        {
+            return false;
+        }
+
+        std::vector<int64_t> values;
+        std::vector<LexerIds> pending;
+
+        auto reduce = [&]() -> bool {
+            if(values.size() < 2 || pending.empty())
+            {
+                return false;
+            }
+            const int64_t right = values.back();
+            values.pop_back();
+            const int64_t left = values.back();
+            values.pop_back();
+            const LexerIds op = pending.back();
+            pending.pop_back();
+            int64_t result = 0;
+            if(!Apply_Constant_Operator(op, left, right, result))
+            {
+                return false;
+            }
+            values.push_back(result);
+            return true;
+        };
+
+        for(std::size_t i = 0; i < binary.operands.size(); ++i)
+        {
+            int64_t value = 0;
+            if(!Evaluate_Constant(binary.operands[i].get(), value, depth + 1))
+            {
+                return false;
+            }
+            values.push_back(value);
+
+            if(i < binary.ops.size())
+            {
+                const LexerIds current = binary.ops[i];
+                if(Constant_Precedence(current) == 0)
+                {
+                    return false;
+                }
+                while(!pending.empty() && Constant_Precedence(pending.back()) >= Constant_Precedence(current))
+                {
+                    if(!reduce())
+                    {
+                        return false;
+                    }
+                }
+                pending.push_back(current);
+            }
+        }
+
+        while(!pending.empty())
+        {
+            if(!reduce())
+            {
+                return false;
+            }
+        }
+
+        if(values.size() != 1)
+        {
+            return false;
+        }
+        out = values.front();
+        return true;
+    }
+
+    // if const: the first condition that evaluates to true selects its branch. Conditions after the
+    // selected one are discarded, so they do not have to be constant.
+    void Checker::Check_If_Const(const nodes::IfConstStatement& statement)
+    {
+        constexpr std::size_t kUnresolved = static_cast<std::size_t>(-1);
+        std::size_t selected = kUnresolved;
+
+        for(std::size_t i = 0; i < statement.conds.size(); ++i)
+        {
+            const nodes::Expr* condition = statement.conds[i].get();
+            int64_t value = 0;
+            if(!condition || !Evaluate_Constant(condition, value, 0))
+            {
+                Error(DiagnosticKind::NOT_CONSTANT_EXPRESSION, condition, "",
+                      "A condição de 'if const' deve ser uma expressão constante.");
+                break;
+            }
+            if(value != 0)
+            {
+                selected = i;
+                break;
+            }
+            if(i + 1 == statement.conds.size())
+            {
+                selected = statement.conds.size();   // no condition holds: else body (if any)
+            }
+        }
+
+        statement.selected_branch = selected;
+
+        for(const auto& condition : statement.conds)
+        {
+            Check_Condition(condition.get());
+        }
+        for(const auto& body : statement.bodies)
+        {
+            if(body)
+            {
+                Check_Block(*body, true);
+            }
+        }
+        if(statement.else_body)
+        {
+            Check_Block(*statement.else_body, true);
+        }
     }
 
     void Checker::Adjust_Depth(bool is_loop, int delta)
@@ -793,9 +1147,22 @@ namespace vysionc
                 break;
 
             case vysionc::AstIds::AWAIT_EXPR:
-                Analyze_Expression(static_cast<const nodes::AwaitExpr&>(expression).operand.get());
+            {
+                const auto& await_expr = static_cast<const nodes::AwaitExpr&>(expression);
+                Expr_Result operand = Analyze_Expression(await_expr.operand.get());
+                if(operand.type.is_promise && operand.type.promised)
+                {
+                    result.type = *operand.type.promised;
+                }
+                else if(!operand.type.is_unknown)
+                {
+                    Error(DiagnosticKind::TYPE_MISMATCH, &expression, "await",
+                          "'await' exige um valor do tipo promise<T>, mas é '" +
+                          __Types.To_String(operand.type) + "'.");
+                }
                 result.is_rvalue = true;
                 break;
+            }
 
             default:
                 break;
@@ -1134,9 +1501,21 @@ namespace vysionc
                 }
             }
 
+            const nodes::FuncDecl* callee_declaration = matching[0]->Function();
+            const bool is_async = callee_declaration != nullptr && callee_declaration->is_async;
             if(matching[0]->type)
             {
                 result.type = __Types.From_Type(*matching[0]->type);
+            }
+            else if(is_async)
+            {
+                result.type = TypeInfo::Primitive(LexerIds::VOID);
+            }
+
+            // Calling an async function starts it and yields a promise for its result.
+            if(is_async && !result.type.is_unknown)
+            {
+                result.type = TypeInfo::Promise(result.type);
             }
         }
 

@@ -187,9 +187,27 @@ namespace vysionc
                         break;
                     ++end;
                 }
+                // Multi-word keywords ("if const", "if inline") are one token.
+                if (Content.compare(cursor, end - cursor, "if") == 0)
+                {
+                    size_t peek = end;
+                    while (peek < Content.size() && (Content[peek] == ' ' || Content[peek] == '\t'))
+                        ++peek;
+                    size_t next_end = peek;
+                    while (next_end < Content.size() &&
+                           (std::isalnum(static_cast<unsigned char>(Content[next_end])) || Content[next_end] == '_'))
+                        ++next_end;
+                    const std::string next = Content.substr(peek, next_end - peek);
+                    if (next == "const" || next == "inline")
+                        end = next_end;
+                }
+
                 std::string word = Content.substr(cursor, end - cursor);
+                if (word.compare(0, 3, "if ") == 0)
+                    word = "if " + word.substr(word.find_last_of(' ') + 1);
+
                 Buffer.push_back(Literal_Token(word, line, col));
-                col += static_cast<int>(word.size());
+                col += static_cast<int>(end - cursor);
                 cursor = end;
                 continue;
             }
