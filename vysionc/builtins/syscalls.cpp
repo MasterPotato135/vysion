@@ -18,6 +18,7 @@ namespace vysionc
                 {"getpid", opcodes::sys_process_getpid, 0, {}, {K::Int}},
                 {"getppid", opcodes::sys_process_getppid, 0, {}, {K::Int}},
                 {"gettid", opcodes::sys_process_gettid, 0, {}, {K::Int}},
+                {"output", opcodes::sys_output, 3, {{"handle", K::Int, "max", false}, {"text", K::CharArray, "sax", false}, {"size", K::Int, "nax", false}}, {K::Void}},
                 {"process_create", opcodes::sys_process_create, 2, {{"executable", K::CharArray, "max", false}, {"arguments", K::CharArray, "sax", false}}, {K::Void}},
                 {"process_open", opcodes::sys_process_open, 2, {{"process_id", K::Int, "max", false}, {"process_handle", K::Int, "nax", true}}, {K::Void}},
                 {"process_close", opcodes::sys_process_close, 1, {{"process_handle", K::Int, "max", false}}, {K::Void}},

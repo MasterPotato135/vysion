@@ -72,7 +72,8 @@ namespace vysionc
                 const nodes::FuncDecl& declaration = Declaration_Of(syscall);
 
                 auto function = std::make_unique<Symbol>();
-                function->name = std::string(kSystemNamespace) + "." + syscall.name;
+                // Short name inside the namespace body: system.<name> is found as a member of system.
+                function->name = syscall.name;
                 function->kind = vysionc::AstIds::FUNC_DECL;
                 function->declaration = &declaration;
                 function->type = declaration.return_type.get();

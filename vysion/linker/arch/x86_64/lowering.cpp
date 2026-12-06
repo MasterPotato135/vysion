@@ -110,6 +110,7 @@ namespace vysionc
                         case opcodes::storelocal:
                         case opcodes::ld:
                         case opcodes::ldi:
+                        case opcodes::ldr:
                         case opcodes::wr:
                         case opcodes::push:
                         case opcodes::pop:
@@ -468,6 +469,10 @@ namespace vysionc
                     case opcodes::ldi:
                         return Emit_Address_Load(ops[0].reg, ops[1]);
 
+                    case opcodes::ldr:
+                        __As.Op_Base(encoding::kMovLoad, 8, Native(ops[0].reg), Native(ops[1].reg));
+                        return true;
+
                     case opcodes::wr:
                         return Emit_Global_Store(ops[0], ops[1].reg);
 
@@ -719,6 +724,13 @@ namespace vysionc
                 for (uint32_t i = call.arity; i-- > 0;)
                 {
                     Mov(convention.arguments[i], Native(bytegen::Argument_Register(i)));
+                }
+
+                // system.output(handle, ...): handle 0 is stdout and 1 is stderr; the CRT descriptors
+                // are 1 and 2, so the handle is shifted by one before the call.
+                if (op == opcodes::sys_output)
+                {
+                    __As.Arith_Imm(extension::kAdd, convention.arguments[0], 1);
                 }
 
                 uint32_t slot = __Environment.imports.Add(call);

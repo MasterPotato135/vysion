@@ -117,6 +117,28 @@ namespace vysionc
                 Dword(static_cast<uint32_t>(displacement));
             }
 
+            // mov reg, [base]: rsp/r12 need a SIB byte, and rbp/r13 cannot use mod 00 (that means RIP-relative),
+            // so they take an 8-bit zero displacement.
+            void Assembler::Op_Base(Encoding encoding, uint32_t size, Gpr reg, Gpr base)
+            {
+                uint8_t base_index = Index(base);
+                uint8_t reg_bits = static_cast<uint8_t>((Index(reg) & 7) << 3);
+                Prefix(size, Index(reg), base_index, size == 1);
+                Opcode(size == 1 ? encoding.byte_form : encoding.wide_form);
+                uint8_t low = base_index & 7;
+                if (low == 5)
+                {
+                    Byte(static_cast<uint8_t>(0x40 | reg_bits | low));
+                    Byte(0x00);
+                    return;
+                }
+                Byte(static_cast<uint8_t>(reg_bits | low));
+                if (low == 4)
+                {
+                    Byte(0x24);
+                }
+            }
+
             void Assembler::Op_Rip(Encoding encoding, uint32_t size, Gpr reg, bool byte_regs, const Reference& target)
             {
                 Prefix(size, Index(reg), 0, byte_regs || size == 1);

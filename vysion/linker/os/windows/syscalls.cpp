@@ -52,6 +52,10 @@ namespace vysionc
                         out = SystemCall{"kernel32.dll", "DebugBreak", 0};
                         return true;
 
+                    case opcodes::sys_output:
+                        out = SystemCall{"msvcrt.dll", "_write", 3};
+                        return true;
+
                     default:
                         return false;
                 }

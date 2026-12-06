@@ -2,6 +2,7 @@
 // Build (from the repository root):
 //   g++ -std=c++17 -I . -I vysion -I vysionc vysionc/tests/frontend_test.cpp <vysionc/*.cpp except tests> -o frontend_test
 #include <ast/ast.hpp>
+#include <lexer/tokenizer.hpp>
 #include <lexer/lexer_tables.hpp>
 #include <sema/sema.hpp>
 #include <iostream>
@@ -21,59 +22,8 @@ namespace
     // (vysionc::lexer is not used because, in this snapshot, it splits identifiers into single characters.)
     vysionc::Tokens Scan(const std::string& source)
     {
-        vysionc::Tokens tokens;
-        auto lookup = [](const std::string& text, vysionc::Token_out& out) -> bool
-        {
-            for (const vysionc::Token& item : vysionc::LexerTables::Table)
-            {
-                if (item.lex == text)
-                {
-                    out.lex = text;
-                    out.id = item.id;
-                    out.f = item.f;
-                    return true;
-                }
-            }
-            return false;
-        };
-        size_t i = 0;
-        int line = 1;
-        while (i < source.size())
-        {
-            char c = source[i];
-            if (c == '\n') { ++line; ++i; continue; }
-            if (isspace(static_cast<unsigned char>(c))) { ++i; continue; }
-            vysionc::Token_out token{};
-            token.line = line;
-            if (isalpha(static_cast<unsigned char>(c)) || c == '_' || isdigit(static_cast<unsigned char>(c)))
-            {
-                size_t j = i;
-                while (j < source.size() && (isalnum(static_cast<unsigned char>(source[j])) || source[j] == '_')) { ++j; }
-                std::string word = source.substr(i, j - i);
-                token.lex = word;
-                token.id = vysionc::LexerIds::UNKNOWN;
-                token.f = vysionc::Format::IDENTIFIER;
-                lookup(word, token);
-                i = j;
-            }
-            else
-            {
-                size_t length = 3;
-                bool found = false;
-                while (length > 0 && !found)
-                {
-                    if (i + length <= source.size()) { found = lookup(source.substr(i, length), token); }
-                    if (!found) { --length; }
-                }
-                if (!found) { token.lex = std::string(1, c); token.id = vysionc::LexerIds::UNKNOWN; length = 1; }
-                i += length;
-            }
-            tokens.push_back(token);
-        }
-        vysionc::Token_out end{};
-        end.id = vysionc::LexerIds::END_OF_FILE;
-        tokens.push_back(end);
-        return tokens;
+        vysionc::tokenizer lexer;
+        return lexer(source);
     }
 
     Outcome Compile(const std::string& source, const std::string& file, bool require_entry = true)
@@ -178,6 +128,12 @@ int main(int argc, char** argv)
            "public-class-named-main");
     Expect("nome da classe diferente do arquivo continua erro", Compile("public class Other { public static void main() { } }", "Main.vy"), false,
            "file-class-mismatch");
+    Expect("system.output com literal compila",
+           Compile("public class Main { public static void main() { system.output(0, \"Hello, World!\", 13); } }", "Main.vy"), true);
+    Expect("system.output com variavel e Hello.size() compila",
+           Compile("public class Main { public static void main() { char[] Hello = \"Hello, World\"; system.output(0, Hello, Hello.size()); } }", "Main.vy"), true);
+    Expect("system.console_write nao existe",
+           Compile("public class Main { public static void main() { char[] hello = \"Hello World\"; system.console_write(hello); } }", "Main.vy"), false);
     Expect("import no topo do arquivo compila", Compile("import sys.io; public class Main { public static void main() { } }", "Main.vy"), true);
 
     std::cout << (failures == 0 ? "ALL OK" : "FAILURES") << "\n";

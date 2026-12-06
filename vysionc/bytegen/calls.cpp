@@ -156,22 +156,24 @@ namespace vysionc
                 output_names.push_back(variable);
             }
 
-            // Syscall registers are 64-bit, so every input is evaluated as an unsigned long.
+            // Syscall registers are 64-bit, so every input is evaluated as an unsigned long. Each input is
+            // pushed right after it is evaluated: the pool of temporaries is small, so keeping every input
+            // live at once runs out of registers. The stack layout is the same as before: live outer
+            // temporaries first, then the inputs.
             std::vector<TypeLayout> expected(inputs.size(), Primitive_Layout(LexerIds::ULONG));
-            std::optional<std::vector<Value>> values = Evaluate_Arguments(inputs, expected);
-            if (!values)
+            std::vector<Reg> saved = Save_Temporaries({});
+            for (size_t i = 0; i < inputs.size(); ++i)
             {
-                return std::nullopt;
+                std::optional<std::vector<Value>> one = Evaluate_Arguments({inputs[i]}, {expected[i]});
+                if (!one)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::push, {Operand::Register((*one)[0].reg)});
+                __Fn.Temps().Release_All();
             }
 
-            std::vector<Reg> saved = Save_Temporaries(*values);
-            for (const Value& value : *values)
-            {
-                __Fn.Emit().Emit(opcodes::push, {Operand::Register(value.reg)});
-            }
-            __Fn.Temps().Release_All();
-
-            for (size_t k = values->size(); k-- > 0;)
+            for (size_t k = inputs.size(); k-- > 0;)
             {
                 Reg destination = Reg::None;
                 if (!Parse_Register(syscall.params[input_index[k]].reg, destination))

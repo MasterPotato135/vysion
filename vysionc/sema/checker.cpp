@@ -827,6 +827,20 @@ namespace vysionc
         std::vector<Symbol*> symbols;
         const Scope* scope = nullptr;
 
+        // Hello.size() on an array variable: its length is produced by the bytegen.
+        if(names.size() == 2 && names[1] == "size")
+        {
+            Lookup owner = __Resolver.Find(names[0], __Resolver.Current());
+            for(const Symbol* candidate : owner.symbols)
+            {
+                if(candidate->type && candidate->type->arrays > 0)
+                {
+                    result.is_rvalue = true;
+                    return result;
+                }
+            }
+        }
+
         if(names.size() == 1)
         {
             Lookup found = __Resolver.Find(names[0], __Resolver.Current());

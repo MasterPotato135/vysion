@@ -908,7 +908,18 @@ namespace vysionc
             }
 
             // Name path (a.b.c) optionally followed by a call.
-            std::vector<std::string> path{first};
+            // Simple_Name joins a qualified name with "::"; the path needs one entry per segment.
+            std::vector<std::string> path;
+            for (std::size_t start = 0;;)
+            {
+                std::size_t sep = first.find("::", start);
+                path.push_back(first.substr(start, sep == std::string::npos ? std::string::npos : sep - start));
+                if (sep == std::string::npos)
+                {
+                    break;
+                }
+                start = sep + 2;
+            }
             size_t i = 0;
             for (; i < expr.parts.size(); ++i)
             {
@@ -949,6 +960,34 @@ namespace vysionc
             }
 
             const Context& ctx = __Fn.Ctx();
+            // Hello.size(): the length of a char[] is the u64 stored right before its bytes (.ro layout).
+            if (path.size() == 2 && path[1] == "size" && args.empty())
+            {
+                std::optional<Value> pointer = Load_Variable(path[0], expr);
+                if (!pointer)
+                {
+                    return std::nullopt;
+                }
+                if (pointer->type.arrays == 0)
+                {
+                    __Fn.Ctx().Error(path[0] + ".size() só existe em arrays");
+                    return std::nullopt;
+                }
+                std::optional<Value> minus_eight = Immediate(-8, TypeInfo::Primitive(LexerIds::LONG));
+                if (!minus_eight)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::addx, {Operand::Register(pointer->reg), Operand::Register(minus_eight->reg)});
+                Release(*minus_eight);
+                __Fn.Emit().Emit(opcodes::ldr, {Operand::Register(pointer->reg), Operand::Register(pointer->reg)});
+                pointer->type = TypeInfo{};
+                pointer->type.base = LexerIds::INT;
+                pointer->type.is_unknown = false;
+                pointer->layout = Primitive_Layout(LexerIds::INT);
+                return pointer;
+            }
+
             std::vector<Symbol*> candidates;
             if (path.size() == 1)
             {
