@@ -1,5 +1,6 @@
 #include <sema/entry_point.hpp>
 #include <sema/resolver.hpp>
+#include <cctype>
 
 namespace vysionc
 {
@@ -23,6 +24,22 @@ namespace vysionc
             {
                 out.push_back(cls);
             }
+        }
+
+        bool Equal_Ignore_Case(const std::string& a, const std::string& b)
+        {
+            if(a.size() != b.size())
+            {
+                return false;
+            }
+            for(std::size_t i = 0; i < a.size(); ++i)
+            {
+                if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         // char[][] (nenhum ponteiro ou referência).
@@ -128,7 +145,14 @@ namespace vysionc
         const std::string expected = Stem_Of(source_name);
         for(const nodes::ClassDecl* cls : classes)
         {
-            if(cls->name != expected)
+            // Public class named 'main' is never valid: 'main' is the name of the function, not of a class.
+            if(cls->is_public && cls->name == "main")
+            {
+                diagnostics.Report(Severity::Error, DiagnosticKind::PUBLIC_CLASS_NAMED_MAIN, cls, cls->name,
+                                   "A classe pública não pode se chamar 'main'. Use outro nome, por exemplo 'Main'.");
+            }
+            // The class name must match the file name, ignoring letter case (main.vy <-> class Main).
+            if(!Equal_Ignore_Case(cls->name, expected))
             {
                 diagnostics.Report(Severity::Error, DiagnosticKind::FILE_CLASS_MISMATCH, cls, cls->name,
                                    "O nome da classe '" + cls->name + "' deve ser igual ao nome do arquivo ('" +

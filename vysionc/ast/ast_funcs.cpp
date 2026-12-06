@@ -19,6 +19,27 @@ namespace vysionc
 
     Ast::Ast() {}
 
+    nodes::Program::Program() {}
+    nodes::Program::~Program() {}
+
+    // Parses the whole token stream as top-level declarations, keeping all of them in source order.
+    // Returns nullptr only if a declaration fails to parse; the caller gets no partial program.
+    std::unique_ptr<nodes::node> Ast::program()
+    {
+        auto root = std::make_unique<nodes::Program>();
+
+        while (Has_Token() && !Check_Token(LexerIds::END_OF_FILE))
+        {
+            std::unique_ptr<nodes::node> declaration = Transform_Node();
+            if (!declaration)
+                return nullptr;
+
+            root->declarations.push_back(std::move(declaration));
+        }
+
+        return root;
+    }
+
     void Ast_func::Register_Tokens(const Tokens& t)
     {
         __tokens = t;

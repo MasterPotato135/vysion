@@ -193,7 +193,8 @@ namespace vysionc
         }
         Advance_Token();
 
-        if(!Check_Token(LexerIds::UNKNOWN))
+        // 'main' is a keyword, but it must still parse as a class name so the public-class-named-main rule can report it.
+        if(!Check_Token(LexerIds::UNKNOWN) && !Check_Token(LexerIds::MAIN))
         {
             __Cursor = start;
             return nullptr;

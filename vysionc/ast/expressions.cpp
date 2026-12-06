@@ -913,4 +913,5 @@ namespace vysionc
     nodes::UnaryExpr::UnaryExpr() {}
     nodes::UnaryExpr::~UnaryExpr() {}
     nodes::tuple::tuple() {}
+    nodes::tuple::~tuple() {}
 }

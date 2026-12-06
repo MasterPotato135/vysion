@@ -42,7 +42,8 @@ namespace vysionc
         MULTIPLE_CLASSES,         // more than one class in the same file
         ENTRY_POINT_NOT_FOUND,    // no valid Entry Point in the program
         ENTRY_POINT_INVALID,      // main() exists in a public class but has the wrong signature
-        ENTRY_POINT_DUPLICATE     // more than one Entry Point
+        ENTRY_POINT_DUPLICATE,    // more than one Entry Point
+        PUBLIC_CLASS_NAMED_MAIN   // a public class cannot be named 'main'
     };
 
     struct SourceLocation

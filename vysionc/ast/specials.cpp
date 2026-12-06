@@ -520,7 +520,9 @@ namespace vysionc
     nodes::OperatorDecl::OperatorDecl() {}
     nodes::OperatorDecl::~OperatorDecl() {}
     nodes::Argument::Argument() {}
+    nodes::Argument::~Argument() {}
     nodes::ArgumentList::ArgumentList() {}
+    nodes::ArgumentList::~ArgumentList() {}
     nodes::Parameter::Parameter() {}
     nodes::Parameter::~Parameter() {}
     nodes::ParameterList::ParameterList() {}

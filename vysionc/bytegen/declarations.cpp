@@ -14,15 +14,18 @@ namespace vysionc
         bool DeclarationGen::Generate(const nodes::Program& program)
         {
             bool ok = true;
-            for (const auto& variable : program.globals)
+            // Globals are declared before classes, as before; other top-level kinds are not emitted here.
+            for (const auto& declaration : program.declarations)
             {
+                const auto* variable = dynamic_cast<const nodes::VarDecl*>(declaration.get());
                 if (variable && !Declare_Global(*variable, {}))
                 {
                     ok = false;
                 }
             }
-            for (const auto& cls : program.classes)
+            for (const auto& declaration : program.declarations)
             {
+                const auto* cls = dynamic_cast<const nodes::ClassDecl*>(declaration.get());
                 if (cls && !Emit_Class(*cls, {}))
                 {
                     ok = false;

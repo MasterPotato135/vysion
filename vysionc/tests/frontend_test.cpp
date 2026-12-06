@@ -171,8 +171,14 @@ int main(int argc, char** argv)
            Compile("public class Main { public static void main() { } }", "C:\\proj\\src\\Main.vy"), true);
     Expect("caminho unix",
            Compile("public class Main { public static void main() { } }", "/home/u/Main.vy"), true);
-    Expect("nome do arquivo com maiusculas diferentes (case-sensitive)", Compile("public class Main { public static void main() { } }", "main.vy"), false,
+    Expect("main.vy com classe Main (case ignorado) compila", Compile("public class Main { public static void main() { } }", "main.vy"), true);
+    Expect("classe publica chamada main -> erro", Compile("public class main { public static void main() { } }", "Main.vy"), false,
+           "public-class-named-main");
+    Expect("classe publica main em main.vy -> erro", Compile("public class main { public static void main() { } }", "main.vy"), false,
+           "public-class-named-main");
+    Expect("nome da classe diferente do arquivo continua erro", Compile("public class Other { public static void main() { } }", "Main.vy"), false,
            "file-class-mismatch");
+    Expect("import no topo do arquivo compila", Compile("import sys.io; public class Main { public static void main() { } }", "Main.vy"), true);
 
     std::cout << (failures == 0 ? "ALL OK" : "FAILURES") << "\n";
     return failures == 0 ? 0 : 1;

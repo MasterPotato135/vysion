@@ -30,6 +30,7 @@ namespace vysionc
     {
     protected:
         Token_out token(const std::string& str, int line, int col);
+        Token_out Literal_Token(const std::string& str, int line, int col);
         std::vector<Token_out> __tokenizer(const std::string& content);
     public:    
         tokenizer();

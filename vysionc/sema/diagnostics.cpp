@@ -123,6 +123,7 @@ namespace vysionc
             case DiagnosticKind::MULTIPLE_CLASSES:            return "multiple-classes";
             case DiagnosticKind::ENTRY_POINT_NOT_FOUND:       return "entry-point-not-found";
             case DiagnosticKind::ENTRY_POINT_INVALID:         return "entry-point-invalid";
+            case DiagnosticKind::PUBLIC_CLASS_NAMED_MAIN:     return "public-class-named-main";
             case DiagnosticKind::ENTRY_POINT_DUPLICATE:       return "entry-point-duplicate";
         }
         return "unknown";

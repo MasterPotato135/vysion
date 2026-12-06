@@ -1045,9 +1045,8 @@ namespace vysionc
             Program();
             ~Program();
 
-            std::vector<std::unique_ptr<ClassDecl>> classes;
-            std::vector<std::unique_ptr<Type>> types;
-            std::vector<std::unique_ptr<VarDecl>> globals;
+            // Every top-level declaration, in source order (same shape sema receives).
+            std::vector<std::unique_ptr<node>> declarations;
         };
     }
 }

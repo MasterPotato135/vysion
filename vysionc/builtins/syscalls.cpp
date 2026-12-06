@@ -9,7 +9,8 @@ namespace vysionc
         {
             using K = Kind;
 
-            // Generated from the syscall section of bytecode_Rules.txt. Rules: max is always the
+            // Derived from the syscall specification (bytecode_Rules.txt, not included in this snapshot).
+            // Rules: max is always the
             // return register; any other output register is a mut argument that the syscall modifies;
             // "flag" outputs are abstract (no physical flags are written). Console syscalls have no
             // register description in the documentation and use the fallback max, sax, nax.

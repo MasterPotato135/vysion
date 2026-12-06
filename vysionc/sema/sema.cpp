@@ -54,4 +54,9 @@ namespace vysionc
     {
         return __Diagnostics;
     }
+
+    const Resolver& Sema::Get_Resolver() const
+    {
+        return __Resolver;
+    }
 }

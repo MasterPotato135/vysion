@@ -1,4 +1,5 @@
 #include <lexer/tokenizer.hpp>
+#include <cctype>
 
 
 namespace vysionc
@@ -8,6 +9,38 @@ namespace vysionc
         LexerTables();
     }
     
+    // Literal and identifier lexemes are not in the keyword/operator table, so classify them here.
+    static void Classify_Literal(Token_out& out)
+    {
+        const std::string& s = out.lex;
+        if (s.size() >= 2 && s.front() == '"' && s.back() == '"')
+        {
+            out.id = LexerIds::STRING_LITERAL;
+            out.f = Format::LITERAL;
+        }
+        else if (s.size() >= 2 && s.front() == '\'' && s.back() == '\'')
+        {
+            out.id = LexerIds::CHARACTER_LITERAL;
+            out.f = Format::LITERAL;
+        }
+        else if (!s.empty() && std::isdigit(static_cast<unsigned char>(s[0])))
+        {
+            bool is_float = s.find('.') != std::string::npos;
+            out.id = is_float ? LexerIds::FLOAT_LITERAL : LexerIds::INTEGER_LITERAL;
+            out.f = Format::LITERAL;
+        }
+    }
+
+    Token_out tokenizer::Literal_Token(const std::string& str, int line, int col)
+    {
+        Token_out out = token(str, line, col);
+        if (out.id == LexerIds::UNKNOWN)
+        {
+            Classify_Literal(out);
+        }
+        return out;
+    }
+
     Token_out tokenizer::token(const std::string& str, int line, int col)
     {
         Token_out out{};
@@ -101,7 +134,7 @@ namespace vysionc
                     }
                 }
 
-                Buffer.push_back(token(last, line, col));
+                Buffer.push_back(Literal_Token(last, line, col));
 
                 col += last.size();
                 continue;
@@ -129,9 +162,35 @@ namespace vysionc
                         break;
                 }
 
-                Buffer.push_back(token(last, line, col));
+                Buffer.push_back(Literal_Token(last, line, col));
 
                 col += last.size();
+                continue;
+            }
+
+            // Identifier or number: a letter or '_' starts a word, a digit starts a number.
+            if (std::isalpha(static_cast<unsigned char>(Content[cursor])) || Content[cursor] == '_' ||
+                std::isdigit(static_cast<unsigned char>(Content[cursor])))
+            {
+                const bool is_number = std::isdigit(static_cast<unsigned char>(Content[cursor])) != 0;
+                size_t end = cursor;
+                while (end < Content.size())
+                {
+                    char c = Content[end];
+                    bool part = std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+                    if (is_number && c == '.' && end + 1 < Content.size() &&
+                        std::isdigit(static_cast<unsigned char>(Content[end + 1])))
+                    {
+                        part = true;
+                    }
+                    if (!part)
+                        break;
+                    ++end;
+                }
+                std::string word = Content.substr(cursor, end - cursor);
+                Buffer.push_back(Literal_Token(word, line, col));
+                col += static_cast<int>(word.size());
+                cursor = end;
                 continue;
             }
 
@@ -173,6 +232,12 @@ namespace vysionc
             }
         }
 
+        Token_out end{};
+        end.id = LexerIds::END_OF_FILE;
+        end.f = Format::IDENTIFIER;
+        end.line = line;
+        end.col = col;
+        Buffer.push_back(end);
         return Buffer;
     }
     std::vector<Token_out> tokenizer::operator()(const std::string& Content)

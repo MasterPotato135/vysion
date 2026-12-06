@@ -83,26 +83,4 @@ namespace vysionc
 
 
 
-    template<typename... Args>
-    int utils::find_firststrs(const std::string& source, int cursor, Args&&... strings)
-    {
-        if (cursor < 0 || static_cast<std::size_t>(cursor) > source.size())
-            return -1;
-
-        std::size_t first_pos = std::string::npos;
-
-        auto find = [&](std::string_view str)
-        {
-            std::size_t pos = source.find(str, cursor);
-
-            if (pos != std::string::npos && pos < first_pos)
-                first_pos = pos;
-        };
-
-        (find(std::string_view(strings)), ...);
-
-        return first_pos == std::string::npos
-            ? -1
-            : static_cast<int>(first_pos);
-    }
 }

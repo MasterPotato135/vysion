@@ -39,6 +39,9 @@ namespace vysionc
 
         const Diagnostics& Get_Diagnostics() const;
 
+        // Symbols and classes resolved by the last Analyze() call; required by ByteGen.
+        const Resolver& Get_Resolver() const;
+
     protected:
         bool __Require_Entry = true;
         Diagnostics __Diagnostics;
