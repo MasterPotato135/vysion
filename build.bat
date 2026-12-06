@@ -1,4 +1,3 @@
-
 @echo off
 setlocal EnableExtensions
 
@@ -7,6 +6,7 @@ rem Configuration
 rem ==========================================
 
 set "ROOT=%~dp0"
+set "ROOT_INC=%ROOT:~0,-1%"
 set "BIN=%ROOT%bin"
 set "GXX=g++"
 
@@ -15,13 +15,25 @@ rem Build arguments
 rem ==========================================
 
 set "BUILD_VYSIONC=0"
+set "BUILD_VYSION=0"
 
 for %%A in (%*) do (
     if /I "%%~A"=="-vysionc" set "BUILD_VYSIONC=1"
+    if /I "%%~A"=="vysionc" set "BUILD_VYSIONC=1"
+    if /I "%%~A"=="-vysion" set "BUILD_VYSION=1"
+    if /I "%%~A"=="vysion" set "BUILD_VYSION=1"
+    if /I "%%~A"=="-all" (
+        set "BUILD_VYSIONC=1"
+        set "BUILD_VYSION=1"
+    )
+    if /I "%%~A"=="all" (
+        set "BUILD_VYSIONC=1"
+        set "BUILD_VYSION=1"
+    )
 )
 
-if "%BUILD_VYSIONC%"=="0" (
-    echo Usage: build.bat -vysionc
+if "%BUILD_VYSIONC%"=="0" if "%BUILD_VYSION%"=="0" (
+    echo Usage: build.bat -vysionc ^| -vysion ^| -all
     exit /b 1
 )
 
@@ -38,26 +50,37 @@ if not exist "%BIN%\" (
 )
 
 rem ==========================================
-rem VysionC
+rem Projects
 rem ==========================================
 
-if "%BUILD_VYSIONC%"=="1" call :build_vysionc
+if "%BUILD_VYSIONC%"=="1" call :build_project vysionc vysionc.exe
 if errorlevel 1 exit /b 1
+
+if "%BUILD_VYSION%"=="1" call :build_project vysion vysion.exe
+if errorlevel 1 exit /b 1
+
+call :copy_runtime_dlls
 
 echo.
 echo [SUCCESS] Build completed.
 exit /b 0
 
 
-:build_vysionc
+rem ==========================================
+rem build_project <folder> <exe>
+rem Compiles every .cpp under <folder> (except tests\) in one g++ command.
+rem ==========================================
+
+:build_project
+
+set "NAME=%~1"
+set "SRC=%ROOT%%~1"
+set "OUT=%BIN%\%~2"
+set "RSP=%TEMP%\%~1_%RANDOM%.rsp"
 
 echo.
-echo [BUILD] VysionC
+echo [BUILD] %NAME%
 echo.
-
-set "SRC=%ROOT%vysionc"
-set "OUT=%BIN%\vysionc.exe"
-set "RSP=%TEMP%\vysionc_%RANDOM%.rsp"
 
 if not exist "%SRC%\" (
     echo [ERROR] Source directory not found: %SRC%
@@ -67,43 +90,35 @@ if not exist "%SRC%\" (
 if exist "%RSP%" del "%RSP%"
 
 for /R "%SRC%" %%F in (*.cpp) do (
-    echo "%%F">>"%RSP%"
+    echo %%F | findstr /I /C:"\tests\" >nul
+    if errorlevel 1 echo "%%F">>"%RSP%"
 )
 
 if not exist "%RSP%" (
-    echo [ERROR] Failed to create source list.
+    echo [ERROR] No CPP files found in %SRC%
     exit /b 1
 )
 
-for %%F in ("%RSP%") do (
-    if %%~zF EQU 0 (
-        echo [ERROR] No CPP files found.
-        del "%RSP%"
-        exit /b 1
-    )
-)
-
-%GXX% ^
-    -std=c++26 ^
-    -O2 ^
-    -Wall ^
-    -Wextra ^
-    -I"%SRC%" ^
-    @"%RSP%" ^
-    -o "%OUT%"
+%GXX% -std=c++26 -O2 -Wall -Wextra -I"%ROOT_INC%" -I"%ROOT_INC%\vysionc" -I"%ROOT_INC%\vysion" @"%RSP%" -o "%OUT%"
 
 set "RESULT=%ERRORLEVEL%"
 
 del "%RSP%"
 
 if not "%RESULT%"=="0" (
-    echo [ERROR] VysionC compilation failed.
+    echo [ERROR] %NAME% compilation failed.
     exit /b 1
 )
 
+echo [OK] %NAME% -^> %OUT%
+exit /b 0
+
+
 rem ==========================================
-rem Runtime DLLs
+rem Runtime DLLs (copied once, after all builds)
 rem ==========================================
+
+:copy_runtime_dlls
 
 echo.
 echo [DLL] Copying GCC runtime dependencies...
@@ -121,8 +136,4 @@ for %%D in (
         )
     )
 )
-
-echo [OK] VysionC compiled.
-echo Output: %OUT%
-
 exit /b 0
