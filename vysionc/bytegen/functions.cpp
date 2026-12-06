@@ -1,0 +1,157 @@
+#include <bytegen/calls.hpp>
+#include <bytegen/expressions.hpp>
+#include <bytegen/functions.hpp>
+#include <bytegen/layout.hpp>
+#include <bytegen/statements.hpp>
+#include <utility>
+
+namespace vysionc
+{
+    namespace bytegen
+    {
+        FunctionState::FunctionState(Context& context, std::string name, LabelId exit_label,
+                                     TypeLayout return_layout)
+            : __Context(context),
+              __Name(std::move(name)),
+              __Exit_Label(exit_label),
+              __Return_Layout(return_layout)
+        {
+        }
+
+        Context& FunctionState::Ctx()
+        {
+            return __Context;
+        }
+
+        Emitter& FunctionState::Emit()
+        {
+            return __Context.emitter;
+        }
+
+        TempRegisters& FunctionState::Temps()
+        {
+            return __Temps;
+        }
+
+        FrameAllocator& FunctionState::Frame()
+        {
+            return __Frame;
+        }
+
+        LocalScopes& FunctionState::Locals()
+        {
+            return __Locals;
+        }
+
+        std::vector<LoopLabels>& FunctionState::Loops()
+        {
+            return __Loops;
+        }
+
+        LabelId FunctionState::Exit_Label() const
+        {
+            return __Exit_Label;
+        }
+
+        const TypeLayout& FunctionState::Return_Layout() const
+        {
+            return __Return_Layout;
+        }
+
+        const std::string& FunctionState::Name() const
+        {
+            return __Name;
+        }
+
+        const Symbol* FunctionState::Owner() const
+        {
+            return __Owner;
+        }
+
+        void FunctionState::Set_Owner(const Symbol* owner)
+        {
+            __Owner = owner;
+        }
+
+        FunctionGen::FunctionGen(Context& context) : __Context(context)
+        {
+        }
+
+        // Layout do quadro: [parâmetros e locais] com o tamanho final em enter.
+        // Sequência: enter, captura de argumentos, corpo, exit: leave, ret.
+        bool FunctionGen::Emit(const Symbol& symbol, const nodes::FuncDecl& function)
+        {
+            LabelId entry = __Context.Function_Label(symbol);
+            SymbolInfo& info = __Context.symbols.Get_Or_Create(&symbol);
+            if (info.emitted)
+            {
+                __Context.Error("função gerada mais de uma vez: " + info.mangled);
+                return false;
+            }
+            info.emitted = true;
+
+            TypeLayout return_layout = Primitive_Layout(LexerIds::VOID);
+            if (function.return_type)
+            {
+                return_layout = Layout_Of(__Context.types.From_Type(*function.return_type));
+            }
+            if (!return_layout.Is_Void() && !return_layout.Is_Scalar())
+            {
+                __Context.Error("tipo de retorno ainda não suportado em " + function.name);
+                return false;
+            }
+
+            Emitter& emitter = __Context.emitter;
+            LabelId exit = __Context.labels.Create(info.mangled + ".exit");
+
+            emitter.Bind(entry);
+            uint32_t enter_at = emitter.Emit(opcodes::enter, {Operand::Word(0)});
+
+            FunctionState fn(__Context, info.mangled, exit, return_layout);
+            fn.Set_Owner(symbol.owner);
+            fn.Locals().Push();
+            bool ok = Emit_Parameters(fn, function);
+
+            ExpressionGen expressions(fn);
+            CallGen calls(fn, expressions);
+            expressions.Attach(calls);
+            StatementGen statements(fn, expressions);
+
+            if (ok && function.body)
+            {
+                ok = statements.Emit_Block(*function.body);
+            }
+
+            fn.Locals().Pop();
+            emitter.Bind(exit);
+            emitter.Emit(opcodes::leave);
+            emitter.Emit(opcodes::ret);
+            emitter.Patch_Word(enter_at, 0, fn.Frame().Frame_Size());
+            return ok;
+        }
+
+        bool FunctionGen::Emit_Parameters(FunctionState& fn, const nodes::FuncDecl& function)
+        {
+            for (size_t i = 0; i < function.params.size(); ++i)
+            {
+                const nodes::item& parameter = *function.params[i];
+                TypeInfo type = parameter.t ? __Context.types.From_Type(*parameter.t) : TypeInfo();
+                TypeLayout layout = Layout_Of(type);
+
+                Reg reg = Register_For_Layout(layout, Column::Second);
+                if (reg == Reg::None)
+                {
+                    __Context.Error("tipo de parâmetro ainda não suportado: " + parameter.name);
+                    return false;
+                }
+
+                uint32_t offset = fn.Frame().Allocate(layout.size, layout.align);
+                fn.Locals().Declare(parameter.name, offset, layout, type);
+
+                __Context.emitter.Emit(opcodes::arg, {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i))});
+                __Context.emitter.Emit(opcodes::storelocal, {Operand::Word(offset), Operand::Register(reg)});
+            }
+            return true;
+        }
+    }
+}

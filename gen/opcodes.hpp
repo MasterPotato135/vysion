@@ -107,6 +107,10 @@ enum class opcodes : uint16_t
     callno,
     calls,
     callns,
+    // [bytegen] desvios sem retorno (if/while/for); as regras só definem call condicional
+    jmp,
+    jz,
+    jnz,
 
     // ========================================
     // MEMORY OPERATIONS
@@ -722,6 +726,19 @@ enum class opcodes : uint16_t
 
     sys_power_getstate,
     sys_power_getbattery,
+    sys_power_suspend,
+    sys_power_hibernate,
+    sys_power_setmode,
+    sys_power_getmode,
+
+    // ========================================
+    // SYSCALLS - BOOT AND FIRMWARE
+    // ========================================
+
+    sys_boot_getinfo,
+    sys_boot_getdevice,
+    sys_firmware_getvariable,
+    sys_firmware_setvariable,
 
     // ========================================
     // SYSCALLS - CLIPBOARD

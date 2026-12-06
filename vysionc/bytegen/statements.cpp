@@ -1,0 +1,345 @@
+#include <bytegen/instructions.hpp>
+#include <bytegen/layout.hpp>
+#include <bytegen/statements.hpp>
+
+namespace vysionc
+{
+    namespace bytegen
+    {
+        StatementGen::StatementGen(FunctionState& fn, ExpressionGen& expr) : __Fn(fn), __Expr(expr)
+        {
+        }
+
+        bool StatementGen::Emit_Block(const nodes::Block& block)
+        {
+            __Fn.Locals().Push();
+            uint32_t mark = __Fn.Frame().Mark();
+
+            bool ok = true;
+            for (const auto& statement : block.statements)
+            {
+                if (!statement || !Emit_Statement(*statement))
+                {
+                    ok = false;
+                }
+            }
+
+            __Fn.Locals().Pop();
+            __Fn.Frame().Restore(mark);
+            return ok;
+        }
+
+        bool StatementGen::Emit_Statement(const nodes::node& statement)
+        {
+            if (const auto* block = dynamic_cast<const nodes::Block*>(&statement))
+            {
+                return Emit_Block(*block);
+            }
+            if (dynamic_cast<const nodes::IfConstStatement*>(&statement))
+            {
+                __Fn.Ctx().Error("if const ainda não suportado pelo gerador de bytecode");
+                return false;
+            }
+            if (const auto* branch = dynamic_cast<const nodes::IfStatement*>(&statement))
+            {
+                return Emit_If(*branch);
+            }
+            if (const auto* loop = dynamic_cast<const nodes::WhileStatement*>(&statement))
+            {
+                return Emit_While(*loop);
+            }
+            if (const auto* loop = dynamic_cast<const nodes::ForStatement*>(&statement))
+            {
+                return Emit_For(*loop);
+            }
+            if (const auto* ret = dynamic_cast<const nodes::ReturnStatement*>(&statement))
+            {
+                return Emit_Return(*ret);
+            }
+            if (dynamic_cast<const nodes::BreakStatement*>(&statement))
+            {
+                return Emit_Jump(true, statement);
+            }
+            if (dynamic_cast<const nodes::ContinueStatement*>(&statement))
+            {
+                return Emit_Jump(false, statement);
+            }
+            if (const auto* expression = dynamic_cast<const nodes::ExprStatement*>(&statement))
+            {
+                if (!expression->value)
+                {
+                    return true;
+                }
+                if (const auto* variable = dynamic_cast<const nodes::VarDecl*>(expression->value.get()))
+                {
+                    return Emit_Local(*variable);
+                }
+                return Emit_Expression(*expression->value);
+            }
+            if (const auto* variable = dynamic_cast<const nodes::VarDecl*>(&statement))
+            {
+                return Emit_Local(*variable);
+            }
+
+            __Fn.Ctx().Error("comando ainda não suportado pelo gerador de bytecode");
+            return false;
+        }
+
+        bool StatementGen::Emit_If(const nodes::IfStatement& statement)
+        {
+            Emitter& emitter = __Fn.Emit();
+            LabelId end = __Fn.Ctx().labels.Create("if.end");
+            bool ok = true;
+
+            for (size_t i = 0; i < statement.conds.size(); ++i)
+            {
+                LabelId next = __Fn.Ctx().labels.Create("if.next");
+                if (!statement.conds[i] || !Branch_If_False(*statement.conds[i], next))
+                {
+                    return false;
+                }
+                if (i < statement.bodies.size() && statement.bodies[i])
+                {
+                    ok = Emit_Block(*statement.bodies[i]) && ok;
+                }
+                emitter.Emit(opcodes::jmp, {Operand::Label(end)});
+                emitter.Bind(next);
+            }
+
+            if (statement.else_body)
+            {
+                ok = Emit_Block(*statement.else_body) && ok;
+            }
+            emitter.Bind(end);
+            return ok;
+        }
+
+        bool StatementGen::Emit_While(const nodes::WhileStatement& statement)
+        {
+            Emitter& emitter = __Fn.Emit();
+            LabelId head = __Fn.Ctx().labels.Create("while.head");
+            LabelId end = __Fn.Ctx().labels.Create("while.end");
+
+            emitter.Bind(head);
+            if (!statement.cond || !Branch_If_False(*statement.cond, end))
+            {
+                return false;
+            }
+
+            __Fn.Loops().push_back(LoopLabels{head, end});
+            bool ok = statement.body ? Emit_Block(*statement.body) : true;
+            __Fn.Loops().pop_back();
+
+            emitter.Emit(opcodes::jmp, {Operand::Label(head)});
+            emitter.Bind(end);
+            return ok;
+        }
+
+        // Laço contado: for(X in N). O contador e o limite ficam em slots do quadro.
+        // A variável nomeada (for(T v in N)) aponta para o contador.
+        bool StatementGen::Emit_For(const nodes::ForStatement& statement)
+        {
+            if (!statement.iterable)
+            {
+                __Fn.Ctx().Error("laço for sem valor iterável");
+                return false;
+            }
+
+            std::optional<Value> count = __Expr.Generate(*statement.iterable);
+            if (!count)
+            {
+                return false;
+            }
+            TypeInfo type = count->type;
+            if (!type.Is_Integral() || type.arrays > 0 || type.pointers > 0)
+            {
+                __Fn.Ctx().Error("iteração sobre arrays ainda não suportada no for");
+                __Expr.Release(*count);
+                return false;
+            }
+
+            TypeLayout layout = count->layout;
+            Emitter& emitter = __Fn.Emit();
+            Context& ctx = __Fn.Ctx();
+
+            uint32_t limit = __Fn.Frame().Allocate(layout.size, layout.align);
+            emitter.Emit(opcodes::storelocal, {Operand::Word(limit), Operand::Register(count->reg)});
+            __Expr.Release(*count);
+
+            std::optional<Value> zero = __Expr.Immediate(0, type);
+            if (!zero)
+            {
+                return false;
+            }
+            uint32_t index = __Fn.Frame().Allocate(layout.size, layout.align);
+            emitter.Emit(opcodes::storelocal, {Operand::Word(index), Operand::Register(zero->reg)});
+            __Expr.Release(*zero);
+
+            __Fn.Locals().Push();
+            if (!statement.var_name.empty())
+            {
+                __Fn.Locals().Declare(statement.var_name, index, layout, type);
+            }
+
+            LabelId head = ctx.labels.Create("for.head");
+            LabelId next = ctx.labels.Create("for.next");
+            LabelId end = ctx.labels.Create("for.end");
+
+            emitter.Bind(head);
+            std::optional<Value> current = __Expr.Acquire_Value(type, layout);
+            std::optional<Value> bound = __Expr.Acquire_Value(type, layout);
+            if (!current || !bound)
+            {
+                return false;
+            }
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(current->reg), Operand::Word(index)});
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(bound->reg), Operand::Word(limit)});
+            emitter.Emit(opcodes::cmplt, {Operand::Register(current->reg), Operand::Register(bound->reg)});
+            emitter.Emit(opcodes::test, {Operand::Register(current->reg)});
+            emitter.Emit(opcodes::jz, {Operand::Label(end)});
+            __Expr.Release(*current);
+            __Expr.Release(*bound);
+
+            __Fn.Loops().push_back(LoopLabels{next, end});
+            bool ok = statement.body ? Emit_Block(*statement.body) : true;
+            __Fn.Loops().pop_back();
+
+            emitter.Bind(next);
+            std::optional<Value> step = __Expr.Acquire_Value(type, layout);
+            if (!step)
+            {
+                return false;
+            }
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(step->reg), Operand::Word(index)});
+            emitter.Emit(opcodes::inc, {Operand::Register(step->reg)});
+            emitter.Emit(opcodes::storelocal, {Operand::Word(index), Operand::Register(step->reg)});
+            __Expr.Release(*step);
+
+            emitter.Emit(opcodes::jmp, {Operand::Label(head)});
+            emitter.Bind(end);
+            __Fn.Locals().Pop();
+            return ok;
+        }
+
+        bool StatementGen::Emit_Return(const nodes::ReturnStatement& statement)
+        {
+            Emitter& emitter = __Fn.Emit();
+            const TypeLayout& layout = __Fn.Return_Layout();
+
+            if (statement.value)
+            {
+                if (layout.Is_Void())
+                {
+                    __Fn.Ctx().Error("retorno com valor em função void");
+                    return false;
+                }
+                std::optional<Value> value = __Expr.Generate(*statement.value);
+                if (!value)
+                {
+                    return false;
+                }
+                std::optional<Value> converted = __Expr.Convert(*value, layout);
+                if (!converted)
+                {
+                    return false;
+                }
+                emitter.Emit(opcodes::mov, {Operand::Register(Return_Register(layout.size, layout.is_signed)),
+                                            Operand::Register(converted->reg)});
+                __Expr.Release(*converted);
+            }
+            else if (!layout.Is_Void())
+            {
+                __Fn.Ctx().Error("retorno sem valor em função não void");
+                return false;
+            }
+
+            emitter.Emit(opcodes::jmp, {Operand::Label(__Fn.Exit_Label())});
+            return true;
+        }
+
+        bool StatementGen::Emit_Jump(bool is_break, const nodes::node& /*origin*/)
+        {
+            if (__Fn.Loops().empty())
+            {
+                __Fn.Ctx().Error(is_break ? "break fora de laço" : "continue fora de laço");
+                return false;
+            }
+            const LoopLabels& loop = __Fn.Loops().back();
+            __Fn.Emit().Emit(opcodes::jmp, {Operand::Label(is_break ? loop.break_label : loop.continue_label)});
+            return true;
+        }
+
+        bool StatementGen::Emit_Local(const nodes::VarDecl& variable)
+        {
+            Context& ctx = __Fn.Ctx();
+            bool inferred = !variable.type || dynamic_cast<const nodes::AutoType*>(variable.type.get()) != nullptr;
+
+            if (inferred)
+            {
+                if (!variable.init)
+                {
+                    ctx.Error("variável auto sem inicializador: " + variable.name);
+                    return false;
+                }
+                std::optional<Value> value = __Expr.Generate(*variable.init);
+                if (!value)
+                {
+                    return false;
+                }
+                uint32_t offset = __Fn.Frame().Allocate(value->layout.size, value->layout.align);
+                __Fn.Locals().Declare(variable.name, offset, value->layout, value->type);
+                bool ok = __Expr.Store_Variable(variable.name, *value, variable);
+                __Expr.Release(*value);
+                return ok;
+            }
+
+            TypeInfo type = ctx.types.From_Type(*variable.type);
+            TypeLayout layout = Layout_Of(type);
+            if (Register_For_Layout(layout, Column::Second) == Reg::None)
+            {
+                ctx.Error("tipo de variável local ainda não suportado: " + variable.name);
+                return false;
+            }
+
+            uint32_t offset = __Fn.Frame().Allocate(layout.size, layout.align);
+            __Fn.Locals().Declare(variable.name, offset, layout, type);
+            if (!variable.init)
+            {
+                return true;
+            }
+
+            std::optional<Value> value = __Expr.Generate(*variable.init);
+            if (!value)
+            {
+                return false;
+            }
+            bool ok = __Expr.Store_Variable(variable.name, *value, variable);
+            __Expr.Release(*value);
+            return ok;
+        }
+
+        bool StatementGen::Emit_Expression(const nodes::node& value)
+        {
+            std::optional<Value> result = __Expr.Generate_Node(value);
+            if (!result)
+            {
+                return false;
+            }
+            __Expr.Release(*result);
+            return true;
+        }
+
+        bool StatementGen::Branch_If_False(const nodes::Expr& condition, LabelId target)
+        {
+            std::optional<Value> value = __Expr.Generate(condition);
+            if (!value)
+            {
+                return false;
+            }
+            __Fn.Emit().Emit(opcodes::test, {Operand::Register(value->reg)});
+            __Fn.Emit().Emit(opcodes::jz, {Operand::Label(target)});
+            __Expr.Release(*value);
+            return true;
+        }
+    }
+}

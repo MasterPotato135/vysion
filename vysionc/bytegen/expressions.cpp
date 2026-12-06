@@ -1,0 +1,1000 @@
+#include <bytegen/calls.hpp>
+#include <bytegen/expressions.hpp>
+#include <bytegen/instructions.hpp>
+#include <bytegen/layout.hpp>
+#include <bytegen/syscalls.hpp>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace vysionc
+{
+    namespace bytegen
+    {
+        namespace
+        {
+            using Op = LexerIds;
+
+            bool Is_Comparison(Op op)
+            {
+                switch (op)
+                {
+                    case Op::OP_EQUAL:
+                    case Op::OP_NOT_EQUAL:
+                    case Op::OP_LESS:
+                    case Op::OP_GREATER:
+                    case Op::OP_LESS_EQUAL:
+                    case Op::OP_GREATER_EQUAL:
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+
+            bool Is_Logical(Op op)
+            {
+                return op == Op::OP_LOGICAL_AND || op == Op::OP_LOGICAL_OR;
+            }
+
+            // Precedência à maneira de C. Zero indica operador binário desconhecido.
+            int Precedence(Op op)
+            {
+                switch (op)
+                {
+                    case Op::OP_LOGICAL_OR: return 1;
+                    case Op::OP_LOGICAL_AND: return 2;
+                    case Op::OP_BITWISE_OR: return 3;
+                    case Op::OP_BITWISE_XOR: return 4;
+                    case Op::OP_BITWISE_AND: return 5;
+                    case Op::OP_EQUAL:
+                    case Op::OP_NOT_EQUAL: return 6;
+                    case Op::OP_LESS:
+                    case Op::OP_GREATER:
+                    case Op::OP_LESS_EQUAL:
+                    case Op::OP_GREATER_EQUAL: return 7;
+                    case Op::OP_SHIFT_LEFT:
+                    case Op::OP_SHIFT_RIGHT: return 8;
+                    case Op::OP_ADD:
+                    case Op::OP_SUB: return 9;
+                    case Op::OP_MUL:
+                    case Op::OP_DIV:
+                    case Op::OP_MOD: return 10;
+                    default: return 0;
+                }
+            }
+
+            opcodes Arithmetic_Opcode(Op op, bool is_signed)
+            {
+                switch (op)
+                {
+                    case Op::OP_ADD: return opcodes::addx;
+                    case Op::OP_SUB: return opcodes::subx;
+                    case Op::OP_MUL: return opcodes::multx;
+                    case Op::OP_DIV: return opcodes::divx;
+                    case Op::OP_MOD: return opcodes::modx;
+                    case Op::OP_BITWISE_AND: return opcodes::andx;
+                    case Op::OP_BITWISE_OR: return opcodes::orx;
+                    case Op::OP_BITWISE_XOR: return opcodes::xorx;
+                    case Op::OP_SHIFT_LEFT: return opcodes::shlx;
+                    case Op::OP_SHIFT_RIGHT: return is_signed ? opcodes::sarx : opcodes::shrx;
+                    default: return opcodes::nop;
+                }
+            }
+
+            opcodes Compare_Opcode(Op op)
+            {
+                switch (op)
+                {
+                    case Op::OP_EQUAL: return opcodes::cmpeq;
+                    case Op::OP_NOT_EQUAL: return opcodes::cmpne;
+                    case Op::OP_LESS: return opcodes::cmplt;
+                    case Op::OP_LESS_EQUAL: return opcodes::cmple;
+                    case Op::OP_GREATER: return opcodes::cmpgt;
+                    case Op::OP_GREATER_EQUAL: return opcodes::cmpge;
+                    default: return opcodes::nop;
+                }
+            }
+
+            // Operador base de uma atribuição composta (+=, -=, *=, /=). UNKNOWN se não for composta.
+            Op Base_Of_Compound(Op op)
+            {
+                switch (op)
+                {
+                    case Op::OP_ADD_ASSIGN: return Op::OP_ADD;
+                    case Op::OP_SUB_ASSIGN: return Op::OP_SUB;
+                    case Op::OP_MUL_ASSIGN: return Op::OP_MUL;
+                    case Op::OP_DIV_ASSIGN: return Op::OP_DIV;
+                    default: return Op::UNKNOWN;
+                }
+            }
+
+            bool Is_Literal_Node(const nodes::node& node)
+            {
+                return dynamic_cast<const nodes::IntegerLiteral*>(&node) ||
+                       dynamic_cast<const nodes::FloatLiteral*>(&node) ||
+                       dynamic_cast<const nodes::CharacterLiteral*>(&node) ||
+                       dynamic_cast<const nodes::StringLiteral*>(&node) ||
+                       dynamic_cast<const nodes::BooleanLiteral*>(&node) ||
+                       dynamic_cast<const nodes::NullLiteral*>(&node) ||
+                       dynamic_cast<const nodes::FormatLiteral*>(&node);
+            }
+
+            // Um identificador é um ValueExpr que não é literal.
+            bool Identifier_Of(const nodes::node& node, std::string& name);
+
+            bool Simple_Name(const nodes::Expr& expr, std::string& name)
+            {
+                if (const auto* primary = dynamic_cast<const nodes::PrimaryExpr*>(&expr))
+                {
+                    return primary->value && Identifier_Of(*primary->value, name);
+                }
+                if (const auto* postfix = dynamic_cast<const nodes::PostfixExpr*>(&expr))
+                {
+                    return postfix->parts.empty() && postfix->primary && Simple_Name(*postfix->primary, name);
+                }
+                return false;
+            }
+
+            bool Identifier_Of(const nodes::node& node, std::string& name)
+            {
+                if (Is_Literal_Node(node))
+                {
+                    return false;
+                }
+                if (const auto* expr = dynamic_cast<const nodes::Expr*>(&node))
+                {
+                    if (!dynamic_cast<const nodes::ValueExpr*>(&node))
+                    {
+                        return Simple_Name(*expr, name);
+                    }
+                }
+                const auto* value = dynamic_cast<const nodes::ValueExpr*>(&node);
+                if (!value || value->value.empty())
+                {
+                    return false;
+                }
+                name = value->value;
+                return true;
+            }
+
+            bool Parse_Integer(const std::string& text, int64_t& out)
+            {
+                std::string clean;
+                for (char c : text)
+                {
+                    if (c != '_')
+                    {
+                        clean += c;
+                    }
+                }
+                if (clean.empty())
+                {
+                    return false;
+                }
+                char* end = nullptr;
+                long long parsed = std::strtoll(clean.c_str(), &end, 0);
+                if (end == clean.c_str() || *end != '\0')
+                {
+                    return false;
+                }
+                out = static_cast<int64_t>(parsed);
+                return true;
+            }
+
+            // Decodifica sequências de escape simples (\n, \t, \r, \0, \\, \", \').
+            bool Decode_Escape(char c, char& out)
+            {
+                switch (c)
+                {
+                    case 'n': out = '\n'; return true;
+                    case 't': out = '\t'; return true;
+                    case 'r': out = '\r'; return true;
+                    case '0': out = '\0'; return true;
+                    case '\\': out = '\\'; return true;
+                    case '"': out = '"'; return true;
+                    case '\'': out = '\''; return true;
+                    default: return false;
+                }
+            }
+
+            std::string Unescape(const std::string& raw)
+            {
+                std::string out;
+                for (size_t i = 0; i < raw.size(); ++i)
+                {
+                    char decoded = raw[i];
+                    if (raw[i] == '\\' && i + 1 < raw.size() && Decode_Escape(raw[i + 1], decoded))
+                    {
+                        ++i;
+                    }
+                    out += decoded;
+                }
+                return out;
+            }
+
+            bool Parse_Char(const std::string& text, int64_t& out)
+            {
+                std::string content = text;
+                if (content.size() >= 2 && content.front() == '\'' && content.back() == '\'')
+                {
+                    content = content.substr(1, content.size() - 2);
+                }
+                if (content.size() == 1)
+                {
+                    out = static_cast<unsigned char>(content[0]);
+                    return true;
+                }
+                if (content.size() == 2 && content[0] == '\\')
+                {
+                    char decoded = 0;
+                    if (Decode_Escape(content[1], decoded))
+                    {
+                        out = static_cast<unsigned char>(decoded);
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            bool Parse_Boolean(const std::string& text, int64_t& out)
+            {
+                if (text == "True" || text == "true")
+                {
+                    out = 1;
+                    return true;
+                }
+                if (text == "False" || text == "false")
+                {
+                    out = 0;
+                    return true;
+                }
+                return false;
+            }
+
+            // Escolhe, entre candidatos, o primeiro função cuja aridade aceita a quantidade de argumentos.
+            const Symbol* Select_Overload(const std::vector<Symbol*>& candidates, size_t argc)
+            {
+                for (const Symbol* candidate : candidates)
+                {
+                    if (candidate == nullptr || !candidate->Is_Function())
+                    {
+                        continue;
+                    }
+                    const nodes::FuncDecl* declaration = candidate->Function();
+                    if (declaration == nullptr)
+                    {
+                        continue;
+                    }
+                    size_t total = declaration->params.size();
+                    size_t required = 0;
+                    for (const auto& param : declaration->params)
+                    {
+                        if (!param->default_value)
+                        {
+                            ++required;
+                        }
+                    }
+                    if (argc >= required && argc <= total)
+                    {
+                        return candidate;
+                    }
+                }
+                return nullptr;
+            }
+
+            std::string Join_Path(const std::vector<std::string>& path)
+            {
+                std::string out;
+                for (size_t i = 0; i < path.size(); ++i)
+                {
+                    if (i > 0)
+                    {
+                        out += '.';
+                    }
+                    out += path[i];
+                }
+                return out;
+            }
+        }
+
+        bool Constant_Integer(const nodes::Expr& expr, int64_t& out)
+        {
+            if (const auto* integer = dynamic_cast<const nodes::IntegerLiteral*>(&expr))
+            {
+                return Parse_Integer(integer->value, out);
+            }
+            if (const auto* character = dynamic_cast<const nodes::CharacterLiteral*>(&expr))
+            {
+                return Parse_Char(character->value, out);
+            }
+            if (const auto* boolean = dynamic_cast<const nodes::BooleanLiteral*>(&expr))
+            {
+                return Parse_Boolean(boolean->value, out);
+            }
+            if (const auto* primary = dynamic_cast<const nodes::PrimaryExpr*>(&expr))
+            {
+                const auto* inner = primary->value ? dynamic_cast<const nodes::Expr*>(primary->value.get()) : nullptr;
+                return inner != nullptr && Constant_Integer(*inner, out);
+            }
+            return false;
+        }
+
+        ExpressionGen::ExpressionGen(FunctionState& fn) : __Fn(fn)
+        {
+        }
+
+        void ExpressionGen::Attach(CallGen& calls)
+        {
+            __Calls = &calls;
+        }
+
+        std::optional<Value> ExpressionGen::Generate(const nodes::Expr& expr)
+        {
+            if (const auto* literal = dynamic_cast<const nodes::ValueExpr*>(&expr))
+            {
+                return Literal(*literal);
+            }
+            if (const auto* binary = dynamic_cast<const nodes::Binary*>(&expr))
+            {
+                return Binary(*binary);
+            }
+            if (const auto* unary = dynamic_cast<const nodes::UnaryExpr*>(&expr))
+            {
+                return Unary(*unary);
+            }
+            if (const auto* assignment = dynamic_cast<const nodes::AssignmentExpr*>(&expr))
+            {
+                return Assignment(*assignment);
+            }
+            if (const auto* postfix = dynamic_cast<const nodes::PostfixExpr*>(&expr))
+            {
+                return Postfix(*postfix);
+            }
+            if (const auto* cast = dynamic_cast<const nodes::CastExpr*>(&expr))
+            {
+                return Cast(*cast);
+            }
+            if (const auto* primary = dynamic_cast<const nodes::PrimaryExpr*>(&expr))
+            {
+                if (primary->value)
+                {
+                    return Generate_Node(*primary->value);
+                }
+            }
+            __Fn.Ctx().Error("expressão ainda não suportada pelo gerador de bytecode");
+            return std::nullopt;
+        }
+
+        std::optional<Value> ExpressionGen::Generate_Node(const nodes::node& node)
+        {
+            if (const auto* expr = dynamic_cast<const nodes::Expr*>(&node))
+            {
+                return Generate(*expr);
+            }
+            __Fn.Ctx().Error("nó não é uma expressão");
+            return std::nullopt;
+        }
+
+        std::optional<Value> ExpressionGen::Immediate(int64_t value, const TypeInfo& type)
+        {
+            TypeLayout layout = Layout_Of(type);
+            std::optional<Value> result = Acquire_Value(type, layout);
+            if (!result)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::movi, {Operand::Register(result->reg), Operand::Immediate(value)});
+            return result;
+        }
+
+        std::optional<Value> ExpressionGen::Acquire_Value(const TypeInfo& type, const TypeLayout& layout)
+        {
+            if (!layout.Is_Scalar() || layout.klass == ValueClass::Float)
+            {
+                __Fn.Ctx().Error("tipo ainda não suportado em registrador");
+                return std::nullopt;
+            }
+            std::optional<Reg> reg = __Fn.Temps().Acquire(layout.size, layout.is_signed);
+            if (!reg)
+            {
+                __Fn.Ctx().Error("expressão complexa demais: sem registrador temporário livre");
+                return std::nullopt;
+            }
+            Value value;
+            value.reg = *reg;
+            value.type = type;
+            value.layout = layout;
+            value.owned = true;
+            return value;
+        }
+
+        std::optional<Value> ExpressionGen::Convert(Value value, const TypeLayout& target)
+        {
+            if (value.reg == Reg::None || !target.Is_Scalar())
+            {
+                __Fn.Ctx().Error("conversão entre tipos incompatíveis");
+                return std::nullopt;
+            }
+
+            uint32_t from = Bytes_Of(value.reg);
+            if (from == target.size)
+            {
+                value.layout = target;
+                return value;
+            }
+
+            TypeInfo original = value.type;
+            std::optional<Value> result = Acquire_Value(original, target);
+            if (!result)
+            {
+                return std::nullopt;
+            }
+
+            opcodes op;
+            if (target.size < from)
+            {
+                op = opcodes::trunc;
+            }
+            else
+            {
+                op = value.layout.is_signed ? opcodes::sext : opcodes::zext;
+            }
+            __Fn.Emit().Emit(op, {Operand::Register(result->reg), Operand::Register(value.reg)});
+            Release(value);
+            result->type = original;
+            return result;
+        }
+
+        void ExpressionGen::Release(Value& value)
+        {
+            if (value.owned)
+            {
+                __Fn.Temps().Release(value.reg);
+                value.owned = false;
+            }
+        }
+
+        const SymbolInfo* ExpressionGen::Find_Global(const std::string& name, const Symbol** symbol) const
+        {
+            Context& ctx = __Fn.Ctx();
+            std::vector<Symbol*> candidates;
+            if (const Symbol* owner = __Fn.Owner())
+            {
+                candidates = ctx.resolver.Find_Members(*owner, name);
+            }
+            if (candidates.empty())
+            {
+                candidates = ctx.resolver.Find(name, ctx.resolver.Global()).symbols;
+            }
+            for (Symbol* candidate : candidates)
+            {
+                const SymbolInfo* info = ctx.symbols.Find(candidate);
+                if (info != nullptr && info->kind == SymbolKind::Global)
+                {
+                    *symbol = candidate;
+                    return info;
+                }
+            }
+            return nullptr;
+        }
+
+        std::optional<Value> ExpressionGen::Load_Variable(const std::string& name, const nodes::node& /*origin*/)
+        {
+            if (LocalVariable* local = __Fn.Locals().Find(name))
+            {
+                std::optional<Value> value = Acquire_Value(local->type, local->layout);
+                if (!value)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::loadlocal,
+                                 {Operand::Register(value->reg), Operand::Word(local->frame_offset)});
+                return value;
+            }
+
+            const Symbol* symbol = nullptr;
+            const SymbolInfo* info = Find_Global(name, &symbol);
+            if (info != nullptr)
+            {
+                std::optional<Value> value = Acquire_Value(__Fn.Ctx().types.From_Symbol(*symbol), info->layout);
+                if (!value)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::ld, {Operand::Register(value->reg),
+                                               Operand::Reference(SectionKind::Data, info->data_offset)});
+                return value;
+            }
+
+            __Fn.Ctx().Error("identificador não declarado: " + name);
+            return std::nullopt;
+        }
+
+        bool ExpressionGen::Store_Variable(const std::string& name, Value& value, const nodes::node& /*origin*/)
+        {
+            if (LocalVariable* local = __Fn.Locals().Find(name))
+            {
+                std::optional<Value> converted = Convert(value, local->layout);
+                if (!converted)
+                {
+                    return false;
+                }
+                value = *converted;
+                __Fn.Emit().Emit(opcodes::storelocal,
+                                 {Operand::Word(local->frame_offset), Operand::Register(value.reg)});
+                return true;
+            }
+
+            const Symbol* symbol = nullptr;
+            const SymbolInfo* info = Find_Global(name, &symbol);
+            if (info != nullptr)
+            {
+                std::optional<Value> converted = Convert(value, info->layout);
+                if (!converted)
+                {
+                    return false;
+                }
+                value = *converted;
+                __Fn.Emit().Emit(opcodes::wr, {Operand::Reference(SectionKind::Data, info->data_offset),
+                                               Operand::Register(value.reg)});
+                return true;
+            }
+
+            __Fn.Ctx().Error("atribuição a identificador não declarado: " + name);
+            return false;
+        }
+
+        std::optional<Value> ExpressionGen::Literal(const nodes::ValueExpr& literal)
+        {
+            if (dynamic_cast<const nodes::IntegerLiteral*>(&literal))
+            {
+                int64_t value = 0;
+                if (!Parse_Integer(literal.value, value))
+                {
+                    __Fn.Ctx().Error("literal inteiro inválido: " + literal.value);
+                    return std::nullopt;
+                }
+                bool fits_int = value >= INT32_MIN && value <= INT32_MAX;
+                return Immediate(value, TypeInfo::Primitive(fits_int ? LexerIds::INT : LexerIds::LONG));
+            }
+            if (dynamic_cast<const nodes::CharacterLiteral*>(&literal))
+            {
+                int64_t value = 0;
+                if (!Parse_Char(literal.value, value))
+                {
+                    __Fn.Ctx().Error("literal char inválido: " + literal.value);
+                    return std::nullopt;
+                }
+                return Immediate(value, TypeInfo::Primitive(LexerIds::CHAR));
+            }
+            if (dynamic_cast<const nodes::BooleanLiteral*>(&literal))
+            {
+                int64_t value = 0;
+                if (!Parse_Boolean(literal.value, value))
+                {
+                    __Fn.Ctx().Error("literal bool inválido: " + literal.value);
+                    return std::nullopt;
+                }
+                return Immediate(value, TypeInfo::Primitive(LexerIds::BOOLEAN));
+            }
+            if (dynamic_cast<const nodes::NullLiteral*>(&literal))
+            {
+                return Immediate(0, TypeInfo::Null());
+            }
+            if (dynamic_cast<const nodes::StringLiteral*>(&literal))
+            {
+                return String_Literal(literal.value);
+            }
+            if (dynamic_cast<const nodes::FloatLiteral*>(&literal) ||
+                dynamic_cast<const nodes::FormatLiteral*>(&literal))
+            {
+                __Fn.Ctx().Error("literal de ponto flutuante ou formato ainda não suportado");
+                return std::nullopt;
+            }
+            // Identificador simples.
+            return Load_Variable(literal.value, literal);
+        }
+
+        std::optional<Value> ExpressionGen::String_Literal(const std::string& raw)
+        {
+            std::string text = raw;
+            if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+            {
+                text = text.substr(1, text.size() - 2);
+            }
+            std::string decoded = Unescape(text);
+
+            // Formato em .ro: comprimento (u64 little-endian), bytes e terminador nulo.
+            // O ponteiro aponta para os bytes, logo após o comprimento.
+            std::vector<uint8_t> bytes;
+            uint64_t length = decoded.size();
+            for (int i = 0; i < 8; ++i)
+            {
+                bytes.push_back(static_cast<uint8_t>((length >> (8 * i)) & 0xFF));
+            }
+            bytes.insert(bytes.end(), decoded.begin(), decoded.end());
+            bytes.push_back(0);
+
+            Section& readonly = __Fn.Ctx().image.Get(SectionKind::ReadOnly);
+            uint32_t offset = readonly.Append_Element(bytes, "str") + 8;
+
+            TypeInfo type;
+            type.base = LexerIds::CHAR;
+            type.arrays = 1;
+            type.is_unknown = false;
+
+            std::optional<Value> value = Acquire_Value(type, Pointer_Layout());
+            if (!value)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::ldi, {Operand::Register(value->reg),
+                                            Operand::Reference(SectionKind::ReadOnly, offset,
+                                                               OperandKind::Immediate)});
+            return value;
+        }
+
+        std::optional<Value> ExpressionGen::Binary(const nodes::Binary& expr)
+        {
+            // Sequência plana de operandos e operadores -> notação pós-fixa (shunting-yard).
+            struct Token
+            {
+                bool is_op;
+                size_t operand;
+                Op op;
+            };
+
+            std::vector<Token> output;
+            std::vector<Op> stack;
+            for (size_t i = 0; i < expr.operands.size(); ++i)
+            {
+                output.push_back(Token{false, i, Op::UNKNOWN});
+                if (i < expr.ops.size())
+                {
+                    Op current = expr.ops[i];
+                    if (Precedence(current) == 0)
+                    {
+                        __Fn.Ctx().Error("operador binário desconhecido");
+                        return std::nullopt;
+                    }
+                    while (!stack.empty() && Precedence(stack.back()) >= Precedence(current))
+                    {
+                        output.push_back(Token{true, 0, stack.back()});
+                        stack.pop_back();
+                    }
+                    stack.push_back(current);
+                }
+            }
+            while (!stack.empty())
+            {
+                output.push_back(Token{true, 0, stack.back()});
+                stack.pop_back();
+            }
+
+            std::vector<Value> values;
+            for (const Token& token : output)
+            {
+                if (!token.is_op)
+                {
+                    std::optional<Value> operand = Generate(*expr.operands[token.operand]);
+                    if (!operand)
+                    {
+                        return std::nullopt;
+                    }
+                    values.push_back(*operand);
+                    continue;
+                }
+
+                if (values.size() < 2)
+                {
+                    __Fn.Ctx().Error("expressão binária malformada");
+                    return std::nullopt;
+                }
+                Value right = values.back();
+                values.pop_back();
+                Value left = values.back();
+                values.pop_back();
+
+                std::optional<Value> combined = Apply(token.op, left, right, expr);
+                if (!combined)
+                {
+                    return std::nullopt;
+                }
+                values.push_back(*combined);
+            }
+
+            if (values.size() != 1)
+            {
+                __Fn.Ctx().Error("expressão binária malformada");
+                return std::nullopt;
+            }
+            return values.back();
+        }
+
+        std::optional<Value> ExpressionGen::Apply(LexerIds op, Value left, Value right, const nodes::node& /*origin*/)
+        {
+            Context& ctx = __Fn.Ctx();
+            Emitter& emitter = __Fn.Emit();
+
+            if (Is_Logical(op))
+            {
+                std::optional<Value> l = Normalize_Boolean(left);
+                if (!l)
+                {
+                    return std::nullopt;
+                }
+                std::optional<Value> r = Normalize_Boolean(right);
+                if (!r)
+                {
+                    return std::nullopt;
+                }
+                emitter.Emit(op == Op::OP_LOGICAL_AND ? opcodes::andx : opcodes::orx,
+                             {Operand::Register(l->reg), Operand::Register(r->reg)});
+                Release(*r);
+                return l;
+            }
+
+            bool valid = true;
+            TypeInfo result_type = ctx.types.Binary(left.type, right.type, op, valid);
+            if (!valid)
+            {
+                ctx.Error("operação inválida entre os tipos das operandas");
+                return std::nullopt;
+            }
+
+            bool comparison = Is_Comparison(op);
+            TypeLayout work = left.layout.size >= right.layout.size ? left.layout : right.layout;
+            if (!work.Is_Scalar() || work.klass == ValueClass::Float || work.size == 0)
+            {
+                ctx.Error("operação em tipo ainda não suportado");
+                return std::nullopt;
+            }
+
+            std::optional<Value> l = Convert(left, work);
+            if (!l)
+            {
+                return std::nullopt;
+            }
+            std::optional<Value> r = Convert(right, work);
+            if (!r)
+            {
+                return std::nullopt;
+            }
+
+            Value a = *l;
+            Value b = *r;
+            emitter.Emit(comparison ? Compare_Opcode(op) : Arithmetic_Opcode(op, work.is_signed),
+                         {Operand::Register(a.reg), Operand::Register(b.reg)});
+            Release(b);
+
+            if (comparison)
+            {
+                a.type = TypeInfo::Primitive(LexerIds::BOOLEAN);
+                return Convert(a, Primitive_Layout(LexerIds::BOOLEAN));
+            }
+
+            TypeLayout result_layout = Layout_Of(result_type);
+            if (!result_layout.Is_Scalar())
+            {
+                result_layout = work;
+            }
+            a.type = result_type;
+            return Convert(a, result_layout);
+        }
+
+        std::optional<Value> ExpressionGen::Normalize_Boolean(Value value)
+        {
+            std::optional<Value> zero = Acquire_Value(value.type, value.layout);
+            if (!zero)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::movi, {Operand::Register(zero->reg), Operand::Immediate(0)});
+            __Fn.Emit().Emit(opcodes::cmpne, {Operand::Register(value.reg), Operand::Register(zero->reg)});
+            Release(*zero);
+
+            value.type = TypeInfo::Primitive(LexerIds::BOOLEAN);
+            return Convert(value, Primitive_Layout(LexerIds::BOOLEAN));
+        }
+
+        std::optional<Value> ExpressionGen::Logical_Not(Value operand)
+        {
+            std::optional<Value> zero = Acquire_Value(operand.type, operand.layout);
+            if (!zero)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::movi, {Operand::Register(zero->reg), Operand::Immediate(0)});
+            __Fn.Emit().Emit(opcodes::cmpeq, {Operand::Register(operand.reg), Operand::Register(zero->reg)});
+            Release(*zero);
+
+            operand.type = TypeInfo::Primitive(LexerIds::BOOLEAN);
+            return Convert(operand, Primitive_Layout(LexerIds::BOOLEAN));
+        }
+
+        std::optional<Value> ExpressionGen::Unary(const nodes::UnaryExpr& expr)
+        {
+            std::optional<Value> operand = Generate(*expr.operand);
+            if (!operand)
+            {
+                return std::nullopt;
+            }
+
+            switch (expr.op)
+            {
+                case Op::OP_LOGICAL_NOT:
+                    return Logical_Not(*operand);
+                case Op::OP_SUB:
+                    __Fn.Emit().Emit(opcodes::neg, {Operand::Register(operand->reg)});
+                    return operand;
+                case Op::OP_ADD:
+                    return operand;
+                case Op::OP_BITWISE_NOT:
+                    __Fn.Emit().Emit(opcodes::not_, {Operand::Register(operand->reg)});
+                    return operand;
+                default:
+                    __Fn.Ctx().Error("operador unário ainda não suportado");
+                    Release(*operand);
+                    return std::nullopt;
+            }
+        }
+
+        std::optional<Value> ExpressionGen::Assignment(const nodes::AssignmentExpr& expr)
+        {
+            std::string name;
+            if (!Simple_Name(*expr.target, name))
+            {
+                __Fn.Ctx().Error("atribuição a expressão complexa ainda não suportada");
+                return std::nullopt;
+            }
+
+            std::optional<Value> rhs = Generate(*expr.value);
+            if (!rhs)
+            {
+                return std::nullopt;
+            }
+            Value result = *rhs;
+
+            if (expr.op != Op::OP_ASSIGN)
+            {
+                Op base = Base_Of_Compound(expr.op);
+                if (base == Op::UNKNOWN)
+                {
+                    __Fn.Ctx().Error("operador de atribuição ainda não suportado");
+                    return std::nullopt;
+                }
+                std::optional<Value> current = Load_Variable(name, expr);
+                if (!current)
+                {
+                    return std::nullopt;
+                }
+                std::optional<Value> combined = Apply(base, *current, result, expr);
+                if (!combined)
+                {
+                    return std::nullopt;
+                }
+                result = *combined;
+            }
+
+            if (!Store_Variable(name, result, expr))
+            {
+                return std::nullopt;
+            }
+            return result;
+        }
+
+        std::optional<Value> ExpressionGen::Postfix(const nodes::PostfixExpr& expr)
+        {
+            if (!expr.primary)
+            {
+                __Fn.Ctx().Error("expressão pós-fixa sem operando");
+                return std::nullopt;
+            }
+
+            std::string first;
+            if (!Simple_Name(*expr.primary, first))
+            {
+                if (expr.parts.empty())
+                {
+                    return Generate(*expr.primary);
+                }
+                __Fn.Ctx().Error("encadeamento sobre expressão ainda não suportado");
+                return std::nullopt;
+            }
+
+            // Caminho de nomes (a.b.c) seguido, opcionalmente, de uma chamada.
+            std::vector<std::string> path{first};
+            size_t i = 0;
+            for (; i < expr.parts.size(); ++i)
+            {
+                const auto* member = dynamic_cast<const nodes::MemberExpr*>(expr.parts[i].get());
+                if (member == nullptr)
+                {
+                    break;
+                }
+                path.push_back(member->name);
+            }
+
+            if (i == expr.parts.size())
+            {
+                if (path.size() == 1)
+                {
+                    return Load_Variable(first, expr);
+                }
+                __Fn.Ctx().Error("acesso a membro ainda não suportado: " + Join_Path(path));
+                return std::nullopt;
+            }
+
+            const auto* call = dynamic_cast<const nodes::CallExpr*>(expr.parts[i].get());
+            if (call == nullptr || i + 1 != expr.parts.size())
+            {
+                __Fn.Ctx().Error("encadeamento de chamadas ainda não suportado");
+                return std::nullopt;
+            }
+            if (__Calls == nullptr)
+            {
+                __Fn.Ctx().Error("gerador de chamadas não associado");
+                return std::nullopt;
+            }
+
+            std::vector<const nodes::Expr*> args;
+            for (const auto& argument : call->args)
+            {
+                args.push_back(argument.get());
+            }
+
+            if (Is_Syscall_Path(path))
+            {
+                opcodes op = opcodes::nop;
+                Lookup_Syscall(path, op);
+                return __Calls->Call_Syscall(op, args, Primitive_Layout(LexerIds::ULONG),
+                                             TypeInfo::Primitive(LexerIds::ULONG));
+            }
+
+            const Context& ctx = __Fn.Ctx();
+            std::vector<Symbol*> candidates;
+            if (path.size() == 1)
+            {
+                // Membros da classe dona primeiro (inclui herança), depois o escopo global.
+                if (const Symbol* owner = __Fn.Owner())
+                {
+                    candidates = ctx.resolver.Find_Members(*owner, path[0]);
+                }
+                if (candidates.empty())
+                {
+                    candidates = ctx.resolver.Find(path[0], ctx.resolver.Global()).symbols;
+                }
+            }
+            else
+            {
+                candidates = ctx.resolver.Resolve_Path(path, ctx.resolver.Global());
+            }
+
+            const Symbol* target = Select_Overload(candidates, args.size());
+            if (target == nullptr)
+            {
+                __Fn.Ctx().Error("função não declarada ou aridade incompatível: " + Join_Path(path));
+                return std::nullopt;
+            }
+            return __Calls->Call_Function(*target, args, expr);
+        }
+
+        std::optional<Value> ExpressionGen::Cast(const nodes::CastExpr& expr)
+        {
+            TypeInfo target = __Fn.Ctx().types.From_Type(*expr.target);
+            std::optional<Value> operand = Generate(*expr.operand);
+            if (!operand)
+            {
+                return std::nullopt;
+            }
+            std::optional<Value> converted = Convert(*operand, Layout_Of(target));
+            if (!converted)
+            {
+                return std::nullopt;
+            }
+            converted->type = target;
+            return converted;
+        }
+    }
+}
