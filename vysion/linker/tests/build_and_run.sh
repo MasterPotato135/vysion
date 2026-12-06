@@ -7,7 +7,7 @@ mkdir -p "$OUT_DIR"
 
 SOURCES="$(ls vysion/linker/*.cpp vysion/linker/arch/x86_64/*.cpp vysion/linker/os/windows/*.cpp) \
 vysionc/bytegen/instructions.cpp vysionc/bytegen/registers.cpp vysionc/bytegen/sections.cpp \
-vysionc/bytegen/diagnostics.cpp vysionc/bytegen/syscalls.cpp vysionc/bytegen/labels.cpp"
+vysionc/bytegen/diagnostics.cpp vysionc/builtins/syscalls.cpp vysionc/bytegen/labels.cpp"
 
 g++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -I . -I vysion -I vysionc \
     vysion/linker/tests/smoke_test.cpp $SOURCES -o "$OUT_DIR/smoke_test"
