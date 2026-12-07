@@ -139,7 +139,10 @@ namespace vysionc
         PARAMETER,
         PARAMETER_LIST,
         ARGUMENT,
-        ARGUMENT_LIST
+        ARGUMENT_LIST,
+
+        // A named constant of an enum, e.g. Platform.WINDOWS.
+        ENUM_MEMBER
         };
     }
 }

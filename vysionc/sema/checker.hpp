@@ -94,6 +94,7 @@ namespace vysionc
         void Check_If_Const(const nodes::IfConstStatement& statement);
         bool Is_Constant_Expression(const nodes::node* expression);
         bool Evaluate_Constant(const nodes::node* expression, int64_t& out, int depth = 0);
+        bool Evaluate_Enum_Member(const Symbol& member, int64_t& out, int depth);
         bool Evaluate_Constant_Binary(const nodes::Binary& binary, int64_t& out, int depth);
         void Adjust_Depth(bool is_loop, int delta);
 

@@ -93,6 +93,7 @@ namespace vysionc
             &Ast_func::Transform_FriendDecl,
             &Ast_func::Transform_InheritanceDecl,
             &Ast_func::Transform_StaticClassDecl,
+            &Ast_func::Transform_EnumDecl,
             &Ast_func::Transform_PropertyDecl,
             &Ast_func::Transform_FieldDecl,
             &Ast_func::Transform_FuncDecl

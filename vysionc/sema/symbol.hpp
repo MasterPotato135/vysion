@@ -28,6 +28,9 @@ namespace vysionc
         bool is_static = false;
         bool is_sealed = false;
 
+        // Position of an enum member inside its enum (ENUM_MEMBER symbols only, -1 otherwise).
+        int enum_index = -1;
+
         // Classe de nível superior declarada com `public` (única que pode conter o Entry Point).
         bool is_public = false;
 

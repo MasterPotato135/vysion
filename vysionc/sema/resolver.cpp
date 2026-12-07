@@ -170,6 +170,10 @@ namespace vysionc
                 Declare_Function(static_cast<const nodes::FuncDecl&>(node), *__Global, nullptr, LexerIds::PUBLIC);
                 break;
 
+            case vysionc::AstIds::ENUM_DECL:
+                Declare_Enum(static_cast<const nodes::EnumDecl&>(node), node, *__Global, nullptr, LexerIds::PUBLIC);
+                break;
+
             case vysionc::AstIds::ASYNC_DECL:
             {
                 const auto& wrapper = static_cast<const nodes::AsyncDecl&>(node);
@@ -364,6 +368,49 @@ namespace vysionc
         return Declare(scope, std::move(symbol), function);
     }
 
+    // An enum is a type whose scope holds its members, so Platform.WINDOWS resolves like a class member.
+    Symbol* Resolver::Declare_Enum(const nodes::EnumDecl& decl, const nodes::node& origin, Scope& parent,
+                                   const Symbol* owner, LexerIds access)
+    {
+        auto symbol = std::make_unique<Symbol>();
+        symbol->name = decl.name;
+        symbol->kind = vysionc::AstIds::ENUM_DECL;
+        symbol->declaration = &decl;
+        symbol->owner = owner;
+        symbol->access = access;
+        symbol->home = &parent;
+        Symbol* enum_symbol = Declare(parent, std::move(symbol), origin);
+        if(!enum_symbol)
+        {
+            return nullptr;
+        }
+
+        Scope* body = Create_Scope(ScopeKind::Class, &parent);
+        body->owner = enum_symbol;
+        enum_symbol->body = body;
+
+        for(std::size_t i = 0; i < decl.names.size(); ++i)
+        {
+            auto member = std::make_unique<Symbol>();
+            member->name = decl.names[i];
+            member->kind = vysionc::AstIds::ENUM_MEMBER;
+            member->declaration = &decl;
+            member->owner = enum_symbol;
+            member->access = LexerIds::PUBLIC;
+            member->enum_index = static_cast<int>(i);
+            member->home = body;
+
+            // Members are added straight to the scope: Declare() would map the enum declaration to a member.
+            if(!body->Declare(std::move(member)))
+            {
+                __Diagnostics.Report(Severity::Error, DiagnosticKind::DUPLICATE_DECLARATION, &decl,
+                                     decl.names[i], "O membro '" + decl.names[i] + "' já existe em '" +
+                                     decl.name + "'.");
+            }
+        }
+        return enum_symbol;
+    }
+
     Symbol* Resolver::Declare_Class(const nodes::ClassDecl& cls, const nodes::node& origin, Scope& parent,
                                     bool sealed, const Symbol* owner, LexerIds access)
     {
@@ -412,6 +459,11 @@ namespace vysionc
                 case vysionc::AstIds::FUNC_DECL:
                     Declare_Function(static_cast<const nodes::FuncDecl&>(inner), *body,
                                      class_symbol, class_member.access);
+                    break;
+
+                case vysionc::AstIds::ENUM_DECL:
+                    Declare_Enum(static_cast<const nodes::EnumDecl&>(inner), inner, *body,
+                                 class_symbol, class_member.access);
                     break;
 
                 case vysionc::AstIds::CONSTRUCTOR_DECL:

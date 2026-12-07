@@ -37,6 +37,7 @@ namespace vysionc
             case vysionc::AstIds::STRUCT_DECL:
             case vysionc::AstIds::SEALED_DECL:
             case vysionc::AstIds::PARTIAL_DECL:
+            case vysionc::AstIds::ENUM_DECL:
             case vysionc::AstIds::IMPORT_DECL:
                 return true;
 

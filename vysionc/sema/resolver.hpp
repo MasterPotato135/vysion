@@ -73,6 +73,8 @@ namespace vysionc
         Symbol* Declare_Variable(const nodes::VarDecl& variable, Scope& scope);
         Symbol* Declare_Function(const nodes::FuncDecl& function, Scope& scope,
                                  const Symbol* owner, LexerIds access);
+        Symbol* Declare_Enum(const nodes::EnumDecl& decl, const nodes::node& origin, Scope& parent,
+                             const Symbol* owner, LexerIds access);
         Symbol* Declare_Class(const nodes::ClassDecl& cls, const nodes::node& origin, Scope& parent,
                               bool sealed, const Symbol* owner, LexerIds access);
     };

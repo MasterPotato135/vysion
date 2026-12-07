@@ -862,26 +862,79 @@ namespace vysionc
             case vysionc::AstIds::VALUE_EXPR:
             case vysionc::AstIds::POSTFIX_EXPR:
             {
-                // The reference must name exactly one const variable whose initializer is constant.
+                // An enum member such as Platform.WINDOWS has a compile-time value of its own.
                 const Expr_Result reference = Analyze_Expression(expression);
+                if(reference.symbols.size() == 1 && reference.symbols.front() &&
+                   reference.symbols.front()->kind == vysionc::AstIds::ENUM_MEMBER)
+                {
+                    return Evaluate_Enum_Member(*reference.symbols.front(), out, depth + 1);
+                }
+
+                // The reference must name exactly one const variable whose initializer is constant.
                 if(reference.symbols.size() != 1 || !reference.type.is_const)
                 {
                     return false;
                 }
                 const Symbol* symbol = reference.symbols.front();
-                if(!symbol || !symbol->Is_Variable() || !symbol->declaration ||
-                   symbol->declaration->id != vysionc::AstIds::VAR_DECL)
+                if(!symbol || !symbol->Is_Variable() || !symbol->declaration)
                 {
                     return false;
                 }
-                const auto& variable = static_cast<const nodes::VarDecl&>(*symbol->declaration);
-                return Evaluate_Constant(variable.init.get(), out, depth + 1);
+
+                // Both const globals/locals (VAR_DECL) and const class fields (FIELD_DECL) carry their initializer.
+                const nodes::node* initializer = nullptr;
+                if(symbol->declaration->id == vysionc::AstIds::VAR_DECL)
+                {
+                    initializer = static_cast<const nodes::VarDecl&>(*symbol->declaration).init.get();
+                }
+                else if(symbol->declaration->id == vysionc::AstIds::FIELD_DECL)
+                {
+                    initializer = static_cast<const nodes::FieldDecl&>(*symbol->declaration).init.get();
+                }
+                else
+                {
+                    return false;
+                }
+                return Evaluate_Constant(initializer, out, depth + 1);
             }
 
             default:
                 // Floats, strings, null, casts, sizeof and typeid are not folded yet.
                 return false;
         }
+    }
+
+    // Value of an enum member. An explicit initializer is evaluated as a constant.
+    // Without one, the value is the previous member's value plus one, and the first member is 0.
+    bool Checker::Evaluate_Enum_Member(const Symbol& member, int64_t& out, int depth)
+    {
+        if(!member.declaration || member.declaration->id != vysionc::AstIds::ENUM_DECL || member.enum_index < 0)
+        {
+            return false;
+        }
+        const auto& decl = static_cast<const nodes::EnumDecl&>(*member.declaration);
+        const std::size_t index = static_cast<std::size_t>(member.enum_index);
+        if(index >= decl.names.size())
+        {
+            return false;
+        }
+
+        // Walk back to the closest explicit value, then count forward to this member.
+        std::size_t anchor = index;
+        while(anchor > 0 && (anchor >= decl.values.size() || !decl.values[anchor]))
+        {
+            --anchor;
+        }
+        int64_t base = 0;
+        if(anchor < decl.values.size() && decl.values[anchor])
+        {
+            if(!Evaluate_Constant(decl.values[anchor].get(), base, depth + 1))
+            {
+                return false;
+            }
+        }
+        out = base + static_cast<int64_t>(index - anchor);
+        return true;
     }
 
     bool Checker::Is_Constant_Expression(const nodes::node* expression)
@@ -1437,7 +1490,14 @@ namespace vysionc
         result.symbols = symbols;
         if(symbols.size() == 1)
         {
-            result.type = __Types.From_Symbol(*symbols[0]);
+            if(symbols[0]->kind == vysionc::AstIds::ENUM_MEMBER)
+            {
+                result.type = TypeInfo::Class(symbols[0]->owner);
+            }
+            else
+            {
+                result.type = __Types.From_Symbol(*symbols[0]);
+            }
             if(symbols[0]->declaration &&
                symbols[0]->declaration->id == vysionc::AstIds::VAR_DECL)
             {

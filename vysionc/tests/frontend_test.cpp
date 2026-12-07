@@ -403,6 +403,45 @@ int main(int argc, char** argv)
     Expect("untyped tuple construction",
            Compile("public class Main { public static void main(char[][] argv) { tuple v = new tuple(0, \"Hello\"); } }", "Main.vy"), true);
 
+    // ---- Compile-time constants: enums and const values in if const ------------------------------
+    const std::string platform = "enum Platform { WINDOWS, LINUX, MACOS } ";
+    Expect("enum at file scope with const class field in if const (regras.txt example)",
+           Compile(platform + "public class Main { const Platform TARGET = Platform.WINDOWS; public static void main(char[][] argv) { if const (TARGET == Platform.WINDOWS) { } elseif (TARGET == Platform.LINUX) { } } }", "Main.vy"),
+           true);
+    Expect("enum with top-level const in if const",
+           Compile(platform + "const Platform TARGET = Platform.WINDOWS; public class Main { public static void main(char[][] argv) { if const (TARGET == Platform.WINDOWS) { } } }", "Main.vy"),
+           true);
+    Expect("const local of enum type in if const",
+           Compile(platform + "public class Main { public static void main(char[][] argv) { const Platform TARGET = Platform.LINUX; if const (TARGET == Platform.LINUX) { } } }", "Main.vy"),
+           true);
+    Expect("enum member compared directly in if const",
+           Compile(platform + "public class Main { public static void main(char[][] argv) { if const (Platform.LINUX == Platform.LINUX) { } } }", "Main.vy"),
+           true);
+    Expect("runtime enum variable is not a constant in if const",
+           Compile(platform + "public class Main { public static void main(char[][] argv) { Platform p = Platform.LINUX; if const (p == Platform.LINUX) { } } }", "Main.vy"),
+           false, "not-constant-expression");
+    Expect("enum member with explicit values: B follows A = 5",
+           Compile("enum Code { A = 5, B, C = 10 } public class Main { public static void main(char[][] argv) { const Code X = Code.B; if const (X == 6) { } } }", "Main.vy"),
+           true);
+    Expect("enum member with explicit value C = 10",
+           Compile("enum Code { A = 5, B, C = 10 } public class Main { public static void main(char[][] argv) { if const (Code.C == 10) { } } }", "Main.vy"),
+           true);
+    Expect("unknown enum member -> undeclared-identifier",
+           Compile(platform + "public class Main { public static void main(char[][] argv) { Platform p = Platform.NOPE; } }", "Main.vy"),
+           false, "undeclared-identifier");
+    Expect("enum is not implicitly an int -> type-mismatch",
+           Compile(platform + "public class Main { public static void main(char[][] argv) { int x = Platform.LINUX; } }", "Main.vy"),
+           false, "type-mismatch");
+    Expect("enum member is not assignable",
+           Compile(platform + "public class Main { public static void main(char[][] argv) { Platform.LINUX = Platform.MACOS; } }", "Main.vy"),
+           false, "invalid-assignment");
+    Expect("duplicate enum member -> duplicate-declaration",
+           Compile("enum D { A, A } public class Main { public static void main(char[][] argv) { } }", "Main.vy"),
+           false, "duplicate-declaration");
+    Expect("enum nested in a class with a const field",
+           Compile("public class Main { enum Platform { WINDOWS, LINUX } const Platform TARGET = Platform.WINDOWS; public static void main(char[][] argv) { if const (TARGET == Platform.WINDOWS) { } } }", "Main.vy"),
+           true);
+
     std::cout << (failures == 0 ? "ALL OK" : "FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }
