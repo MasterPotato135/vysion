@@ -43,6 +43,7 @@ namespace vysionc
 
             std::optional<Value> Generate(const nodes::Expr& expr);
             std::optional<Value> Generate_Node(const nodes::node& node);
+            std::optional<Value> Await_Value(Value promise);
 
             std::optional<Value> Immediate(int64_t value, const TypeInfo& type);
             std::optional<Value> Acquire_Value(const TypeInfo& type, const TypeLayout& layout);

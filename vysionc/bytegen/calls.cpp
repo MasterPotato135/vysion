@@ -144,11 +144,14 @@ namespace vysionc
                                        ? ctx.types.From_Type(*declaration.return_type)
                                        : TypeInfo::Primitive(LexerIds::VOID);
             TypeLayout result_layout = Layout_Of(result_type);
+            bool is_char_array = result_type.base == LexerIds::CHAR && result_type.arrays == 1 &&
+                                 result_type.pointers == 0 && result_type.references == 0;
             if (!result_layout.Is_Void() &&
+                !is_char_array &&
                 (result_layout.klass != ValueClass::Integer || result_layout.size > 4))
             {
-                ctx.Error("funções async no backend Windows x86-64 só podem retornar void ou valores inteiros "
-                          "de até 32 bits");
+                ctx.Error("funções async no backend Windows x86-64 só podem retornar void, char[] ou valores "
+                          "inteiros de até 32 bits");
                 return std::nullopt;
             }
 
@@ -254,6 +257,43 @@ namespace vysionc
                                                    const std::vector<const nodes::Expr*>& args)
         {
             const std::string name = std::string(builtins::kSystemNamespace) + "." + syscall.name;
+            if (syscall.op == opcodes::sys_console_input)
+            {
+                if (!args.empty())
+                {
+                    __Fn.Ctx().Error("número de argumentos inválido em " + name);
+                    return std::nullopt;
+                }
+
+                TypeInfo result_type = Syscall_Type(syscall.result.type);
+                TypeInfo task_type = TypeInfo::Promise(result_type);
+                std::optional<Value> task = __Expr.Acquire_Value(task_type, Pointer_Layout());
+                if (!task)
+                {
+                    __Fn.Ctx().Error("sem registrador para iniciar leitura assíncrona do console");
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::task_input_create, {Operand::Register(task->reg)});
+                __Fn.Emit().Emit(opcodes::task_start, {Operand::Register(task->reg)});
+
+                if (syscall.result.is_promise)
+                {
+                    return task;
+                }
+
+                std::optional<Value> result = __Expr.Acquire_Value(result_type, Pointer_Layout());
+                if (!result)
+                {
+                    __Expr.Release(*task);
+                    __Fn.Ctx().Error("sem registrador para aguardar leitura síncrona do console");
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::task_await_ptr,
+                                 {Operand::Register(task->reg), Operand::Register(result->reg)});
+                __Expr.Release(*task);
+                return result;
+            }
+
             if (syscall.result.is_promise)
             {
                 __Fn.Ctx().Error("promise retornada por syscall ainda não é suportada pelo backend Windows x86-64: " +

@@ -1,5 +1,7 @@
 /bin/
 
+/tests_files/
+
 /tests_files/*
 !/tests_files/Main.vy
 !/tests_files/bytegen_opcode_specs_test.cpp

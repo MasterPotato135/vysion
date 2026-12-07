@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vysionc
@@ -392,6 +393,12 @@ namespace vysionc
             {
                 return std::nullopt;
             }
+            return Await_Value(std::move(*promise));
+        }
+
+        std::optional<Value> ExpressionGen::Await_Value(Value promise_value)
+        {
+            std::optional<Value> promise(std::move(promise_value));
             if (!promise->type.is_promise || !promise->type.promised || promise->reg == Reg::None)
             {
                 __Fn.Ctx().Error("await exige um valor promise<T>");
@@ -401,10 +408,14 @@ namespace vysionc
 
             TypeInfo result_type = *promise->type.promised;
             TypeLayout result_layout = Layout_Of(result_type);
+            bool is_char_array = result_type.base == LexerIds::CHAR && result_type.arrays == 1 &&
+                                 result_type.pointers == 0 && result_type.references == 0;
             if (!result_layout.Is_Void() &&
+                !is_char_array &&
                 (result_layout.klass != ValueClass::Integer || result_layout.size > 4))
             {
-                __Fn.Ctx().Error("await no backend Windows x86-64 só suporta void ou valores inteiros de até 32 bits");
+                __Fn.Ctx().Error("await no backend Windows x86-64 só suporta void, char[] ou valores inteiros de "
+                                 "até 32 bits");
                 Release(*promise);
                 return std::nullopt;
             }
@@ -431,7 +442,7 @@ namespace vysionc
                 return std::nullopt;
             }
 
-            __Fn.Emit().Emit(opcodes::task_await,
+            __Fn.Emit().Emit(is_char_array ? opcodes::task_await_ptr : opcodes::task_await,
                              {Operand::Register(promise->reg), Operand::Register(task_result->reg)});
 
             if (!has_mut_args)

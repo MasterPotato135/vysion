@@ -1,6 +1,7 @@
 #include <bytegen/instructions.hpp>
 #include <bytegen/layout.hpp>
 #include <bytegen/statements.hpp>
+#include <utility>
 
 namespace vysionc
 {
@@ -261,6 +262,14 @@ namespace vysionc
                 if (!value)
                 {
                     return false;
+                }
+                if (__Fn.Is_Async() && value->type.is_promise)
+                {
+                    value = __Expr.Await_Value(std::move(*value));
+                    if (!value)
+                    {
+                        return false;
+                    }
                 }
                 std::optional<Value> converted = __Expr.Convert(*value, layout);
                 if (!converted)

@@ -33,7 +33,7 @@ namespace vysionc
                 {"date_getweek", opcodes::sys_date_getweek, 0, {}, {K::Int}},
                 {"date_getdaysinmonth", opcodes::sys_date_getdaysinmonth, 2, {{"year", K::Int, "max", false}, {"month", K::Int, "sax", false}}, {K::Int}},
                 {"date_isleapyear", opcodes::sys_date_isleapyear, 1, {{"year", K::Int, "max", false}}, {K::Boolean}},
-                {"console_input", opcodes::sys_console_input, 0, {}, {K::CharArray}},
+                {"console_input", opcodes::sys_console_input, 0, {}, {K::CharArray, true}},
                 {"console_clear", opcodes::sys_console_clear, 0, {}, {K::Void}},
                 {"console_setcolor", opcodes::sys_console_setcolor, 2, {{"foreground", K::UInt, "max", false}, {"background", K::UInt, "sax", false}}, {K::Void}},
                 {"console_resetcolor", opcodes::sys_console_resetcolor, 0, {}, {K::Void}},
@@ -154,6 +154,7 @@ namespace vysionc
                 {"driver_ioctl", opcodes::sys_driver_ioctl, 3, {{"driver_handle", K::Int, "max", false}, {"control_code", K::UInt, "sax", false}, {"arguments", K::CharArray, "nax", false}}, {K::Void}},
                 // Appended last so Name_Of(sys_console_input) keeps returning "console_input".
                 {"input", opcodes::sys_console_input, 0, {}, {K::CharArray, true}},
+                {"console_input_sync", opcodes::sys_console_input, 0, {}, {K::CharArray}},
                 {"cpu_getinfo", opcodes::sys_cpu_getinfo, 1, {{"cpu_information", K::CharArray, "max", false}}, {K::Void}},
                 {"cpu_getcount", opcodes::sys_cpu_getcount, 0, {}, {K::Int}},
                 {"cpu_getvendor", opcodes::sys_cpu_getvendor, 0, {}, {K::CharArray}},

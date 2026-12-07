@@ -34,6 +34,8 @@ namespace vysionc
             LabelId Exit_Label() const;
             const TypeLayout& Return_Layout() const;
             const std::string& Name() const;
+            bool Is_Async() const;
+            void Set_Async(bool is_async);
 
             // Class that declares the function. Names are looked up first in its members.
             const Symbol* Owner() const;
@@ -44,6 +46,7 @@ namespace vysionc
             std::string __Name;
             LabelId __Exit_Label;
             TypeLayout __Return_Layout;
+            bool __Is_Async = false;
             const Symbol* __Owner = nullptr;
             TempRegisters __Temps;
             FrameAllocator __Frame;

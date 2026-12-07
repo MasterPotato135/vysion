@@ -88,7 +88,7 @@ The compiler infrastructure, lexer, parser, and language design are under constr
 
 ## Async/await status
 
-The Windows x86-64 backend supports `async` functions with integer parameters up to 64 bits, pointer parameters, and `void` or integer results up to 32 bits. Calls start a native thread and return a `promise<T>` handle; `await` blocks until completion and reads the result. Async functions can take `mut atomic<T>` parameters, where `T` is an integer type. These atomics are shared with the caller while the task runs, and `await` returns a tuple containing the function result followed by the current value of each mutable atomic argument:
+The Windows x86-64 backend supports `async` functions with integer parameters up to 64 bits, pointer parameters, and `void`, integer results up to 32 bits, or `char[]` results. Calls start a native thread and return a `promise<T>` handle; `await` blocks until completion and reads the result. Async functions can take `mut atomic<T>` parameters, where `T` is an integer type. These atomics are shared with the caller while the task runs, and `await` returns a tuple containing the function result followed by the current value of each mutable atomic argument:
 
 ```java
 public static async int increment(mut atomic<int> counter)
@@ -103,6 +103,8 @@ public static void main()
 }
 ```
 
-For `async void` functions, the tuple contains only the mutable argument values. A promise without mutable arguments returns its ordinary result directly. Awaiting a promise again returns a fresh snapshot of its mutable arguments. The caller must keep each atomic argument alive until its task completes; this lifetime is not currently enforced by the compiler. Promise allocations and thread handles are not yet reclaimed and remain open until process exit. Async syscalls and wider or non-integer results are not supported.
+An ordinary function declared to return `promise<T>` forwards the returned promise without creating a task of its own. An `async T` function always creates its own task; when it returns another promise, that inner promise is awaited before the async function completes. For example, an async wrapper around `system.console_input()` creates an outer task plus the input task, while an ordinary `promise<char[]>` wrapper only forwards the input task.
+
+`system.console_input()` also runs on a background thread and returns `promise<char[]>`; use `await` to obtain the entered line without its newline. `system.console_input_sync()` preserves the blocking form. Input buffers grow as needed. For `async void` functions, the tuple contains only the mutable argument values. A promise without mutable arguments returns its ordinary result directly. Awaiting a promise again returns a fresh snapshot of its mutable arguments. The caller must keep each atomic argument alive until its task completes; this lifetime is not currently enforced by the compiler. Promise allocations, input buffers, and thread handles are not yet reclaimed and remain allocated until process exit. Other async syscalls and wider async results are not supported.
 
 **The ultimate goal is simple: write once, compile to portable bytecode, and build natively for the target platform.**

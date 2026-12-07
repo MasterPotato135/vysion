@@ -63,6 +63,16 @@ namespace vysionc
             return __Name;
         }
 
+        bool FunctionState::Is_Async() const
+        {
+            return __Is_Async;
+        }
+
+        void FunctionState::Set_Async(bool is_async)
+        {
+            __Is_Async = is_async;
+        }
+
         const Symbol* FunctionState::Owner() const
         {
             return __Owner;
@@ -91,13 +101,26 @@ namespace vysionc
             info.emitted = true;
 
             TypeLayout return_layout = Primitive_Layout(LexerIds::VOID);
+            TypeInfo return_type = TypeInfo::Primitive(LexerIds::VOID);
             if (function.return_type)
             {
-                return_layout = Layout_Of(__Context.types.From_Type(*function.return_type));
+                return_type = __Context.types.From_Type(*function.return_type);
+                return_layout = Layout_Of(return_type);
             }
             if (!return_layout.Is_Void() && !return_layout.Is_Scalar())
             {
                 __Context.Error("tipo de retorno ainda não suportado em " + function.name);
+                return false;
+            }
+            bool async_char_array = function.is_async && return_type.base == LexerIds::CHAR &&
+                                    return_type.arrays == 1 && return_type.pointers == 0 &&
+                                    return_type.references == 0;
+            if (function.is_async && !return_layout.Is_Void() &&
+                !(return_layout.klass == ValueClass::Integer && return_layout.size <= 4) &&
+                !async_char_array)
+            {
+                __Context.Error("funções async no backend Windows x86-64 só podem retornar void, inteiros de até "
+                                "32 bits ou char[]");
                 return false;
             }
 
@@ -109,7 +132,14 @@ namespace vysionc
 
             FunctionState fn(__Context, info.mangled, exit, return_layout);
             fn.Set_Owner(symbol.owner);
+            fn.Set_Async(function.is_async);
             fn.Locals().Push();
+            uint32_t async_context_offset = 0;
+            if (async_char_array)
+            {
+                async_context_offset = fn.Frame().Allocate(8, 8);
+                emitter.Emit(opcodes::async_context, {Operand::Word(async_context_offset)});
+            }
             bool ok = Emit_Parameters(fn, function);
 
             ExpressionGen expressions(fn);
@@ -124,6 +154,11 @@ namespace vysionc
 
             fn.Locals().Pop();
             emitter.Bind(exit);
+            if (async_char_array)
+            {
+                emitter.Emit(opcodes::async_result,
+                             {Operand::Word(async_context_offset), Operand::Register(Return_Register(8, false))});
+            }
             if (function.is_async && return_layout.Is_Void())
             {
                 emitter.Emit(opcodes::movi,

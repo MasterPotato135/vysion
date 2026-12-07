@@ -177,6 +177,15 @@ int main(int argc, char** argv)
     // system.input() returns promise<char[]>; promise<T> is propagated, not converted.
     Expect("system.input() is a promise<char[]>",
            Compile("public class Main { public static void main() { promise<char[]> p = system.input(); } }", "Main.vy"), true);
+    Expect("system.console_input() is a promise<char[]>",
+           Compile("public class Main { public static void main() { promise<char[]> p = system.console_input(); } }", "Main.vy"), true);
+    Expect("system.console_input() is not a char[]",
+           Compile("public class Main { public static void main() { char[] line = system.console_input(); } }", "Main.vy"), false,
+           "type-mismatch");
+    Expect("system.console_input_sync() returns char[]",
+           Compile("public class Main { public static void main() { char[] line = system.console_input_sync(); } }", "Main.vy"), true);
+    Expect("await system.console_input() returns char[]",
+           Compile("public class Main { public static void main() { char[] line = await system.console_input(); } }", "Main.vy"), true);
     Expect("system.input() is not a char[]",
            Compile("public class Main { public static void main() { char[] v = system.input(); } }", "Main.vy"), false,
            "type-mismatch");

@@ -140,7 +140,10 @@ namespace vysionc
                 set({opcodes::cas}, {R, A, R, R});
                 set({opcodes::localaddr, opcodes::async_arg}, {R, W});
                 set({opcodes::task_getarg}, {R, R, W});
-                set({opcodes::task_await}, {R, R});
+                set({opcodes::task_await, opcodes::task_await_ptr}, {R, R});
+                set({opcodes::task_input_create}, {R});
+                set({opcodes::async_context}, {W});
+                set({opcodes::async_result}, {W, R});
                 set({opcodes::atomic_loadr}, {R, R});
                 set({opcodes::atomic_storer}, {R, R});
                 set({opcodes::atomic_addr, opcodes::atomic_subr}, {R, R, R});
