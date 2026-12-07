@@ -34,6 +34,9 @@ namespace vysionc
 
         // Passagem 1: registra classes, variáveis globais e funções de nível superior.
         void Declare_Top_Level(const nodes::node& node);
+        void Declare_Namespace(const nodes::NamespaceDecl& decl);
+        // Escopo onde as declarações de topo entram: o namespace do arquivo/bloco ou o global.
+        Scope& Top_Scope();
 
         // Registra variável local, parâmetro ou variável de laço no escopo atual.
         Symbol* Declare_Local(const std::string& name, vysionc::AstIds kind,
@@ -70,6 +73,7 @@ namespace vysionc
         std::unordered_map<const nodes::node*, Symbol*> __By_Declaration;
         std::vector<Symbol*> __Classes;
         std::vector<Symbol*> __Interfaces;
+        Scope* __File_Scope = nullptr;
 
         Symbol* Declare(Scope& scope, std::unique_ptr<Symbol> symbol, const nodes::node& origin);
         Symbol* Declare_Variable(const nodes::VarDecl& variable, Scope& scope);

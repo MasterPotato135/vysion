@@ -113,6 +113,21 @@ namespace vysionc
                 break;
             }
 
+            case vysionc::AstIds::NAMESPACE_DECL:
+            {
+                // Bloco de namespace: as declarações internas são verificadas aqui.
+                // O namespace de arquivo não tem declarações internas (as seguintes são irmãs no programa).
+                const auto& ns = static_cast<const nodes::NamespaceDecl&>(node);
+                for(const auto& inner : ns.declarations)
+                {
+                    if(inner)
+                    {
+                        Check_Top_Level(*inner);
+                    }
+                }
+                break;
+            }
+
             case vysionc::AstIds::UNION_DECL:
                 Check_Union(static_cast<const nodes::UnionDecl&>(node));
                 break;
@@ -891,6 +906,57 @@ namespace vysionc
 
     // Computes the value of a compile-time constant expression.
     // Returns false when the expression is not constant or its value cannot be computed here.
+    // Tamanho em bytes do tipo, em tempo de compilação. Ponteiros e referências têm 8 bytes (alvo x64).
+    // Arrays e classes ainda não têm layout definido e retornam falso.
+    namespace
+    {
+        bool Size_Of_Type(const TypeInfo& type, int64_t& out)
+        {
+            if(type.arrays > 0 || type.is_unknown)
+            {
+                return false;
+            }
+            if(type.pointers > 0 || type.references > 0)
+            {
+                out = 8;
+                return true;
+            }
+            if(type.klass)
+            {
+                return false;
+            }
+            const int bits = Integer_Bits(type.base);
+            if(bits == 0)
+            {
+                return false;
+            }
+            out = bits / 8;
+            return true;
+        }
+    }
+
+    // Nome simples que resolve para variável (e não para tipo): sizeof(c) mede a variável.
+    bool Checker::Is_Variable_Name(const nodes::Type& type)
+    {
+        if(!type.name || type.name->Names.size() != 1 || type.pointers || type.references || type.arrays ||
+           !type.args.empty() || type.base != LexerIds::UNKNOWN)
+        {
+            return false;
+        }
+        if(__Resolver.Find_Type(type.name->Names, __Resolver.Current()))
+        {
+            return false;
+        }
+        for(Symbol* symbol : __Resolver.Resolve_Path(type.name->Names, __Resolver.Current()))
+        {
+            if(symbol->Is_Variable())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool Checker::Evaluate_Constant(const nodes::node* expression, int64_t& out, int depth)
     {
         // Bounds the recursion, e.g. for self-referencing const declarations.
@@ -987,8 +1053,19 @@ namespace vysionc
                 return Evaluate_Constant(initializer, out, depth + 1);
             }
 
+            case vysionc::AstIds::SIZEOF_EXPR:
+            {
+                auto found = __Sizeof_Values.find(expression);
+                if(found == __Sizeof_Values.end())
+                {
+                    return false;
+                }
+                out = found->second;
+                return true;
+            }
+
             default:
-                // Floats, strings, null, casts, sizeof and typeid are not folded yet.
+                // Floats, strings, null, casts and typeid are not folded yet.
                 return false;
         }
     }
@@ -1117,6 +1194,11 @@ namespace vysionc
         {
             const nodes::Expr* condition = statement.conds[i].get();
             int64_t value = 0;
+            if(condition)
+            {
+                // A análise antes da avaliação registra valores de sizeof, que são constantes de compilação.
+                Analyze_Expression(condition);
+            }
             if(!condition || !Evaluate_Constant(condition, value, 0))
             {
                 Error(DiagnosticKind::NOT_CONSTANT_EXPRESSION, condition, "",
@@ -1457,8 +1539,31 @@ namespace vysionc
             case vysionc::AstIds::SIZEOF_EXPR:
             {
                 const auto& sizeof_expr = static_cast<const nodes::SizeofExpr&>(expression);
-                Check_Type(sizeof_expr.type.get(), expression);
-                Analyze_Expression(sizeof_expr.expr.get());
+                const bool use_expr = sizeof_expr.expr && (!sizeof_expr.type || Is_Variable_Name(*sizeof_expr.type));
+
+                TypeInfo measured;
+                if(use_expr)
+                {
+                    measured = Analyze_Expression(sizeof_expr.expr.get()).type;
+                }
+                else
+                {
+                    Check_Type(sizeof_expr.type.get(), expression);
+                    measured = __Types.From_Type(*sizeof_expr.type);
+                }
+
+                int64_t bytes = 0;
+                if(!measured.is_unknown && Size_Of_Type(measured, bytes))
+                {
+                    __Sizeof_Values[&expression] = bytes;
+                }
+                else if(!measured.is_unknown)
+                {
+                    Error(DiagnosticKind::TYPE_MISMATCH, &expression, "sizeof",
+                          "sizeof ainda não suporta arrays nem classes nesta versão.");
+                }
+
+                result.type = TypeInfo::Primitive(LexerIds::INT);
                 result.is_rvalue = true;
                 break;
             }

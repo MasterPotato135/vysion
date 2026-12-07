@@ -130,6 +130,7 @@ namespace vysionc
             case DiagnosticKind::NOT_CONSTANT_EXPRESSION:     return "not-constant-expression";
             case DiagnosticKind::INVALID_UNION:               return "invalid-union";
             case DiagnosticKind::INVALID_INTERFACE:           return "invalid-interface";
+            case DiagnosticKind::INVALID_NAMESPACE:           return "invalid-namespace";
         }
         return "unknown";
     }

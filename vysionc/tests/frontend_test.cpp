@@ -503,6 +503,53 @@ int main(int argc, char** argv)
     Expect("ciclo entre interfaces -> invalid-inheritance",
            Compile(entry + "interface A : B { } interface B : A { }", "Main.vy"), false, "invalid-inheritance");
 
+    // ---- sizeof de variável (v4): mede o tipo em tempo de compilação --------------------------
+    Expect("sizeof(variavel char) compila",
+           Compile("public class Main { public static void main(char[][] a) { char c = 0; int b = sizeof(c); } }", "Main.vy"), true);
+    Expect("sizeof(tipo int) continua funcionando",
+           Compile("public class Main { public static void main(char[][] a) { int b = sizeof(int); } }", "Main.vy"), true);
+    Expect("sizeof(variavel) em if const (sizeof(char) == 1)",
+           Compile("public class Main { public static void main(char[][] a) { char c = 0; if const (sizeof(c) == 1) { } } }", "Main.vy"), true);
+    Expect("sizeof(variavel) de int em if const e falso (!= 1)",
+           Compile("public class Main { public static void main(char[][] a) { int c = 0; if const (sizeof(c) == 1) { } } }", "Main.vy"), true);
+    Expect("regras: const c = sizeof(int); const b = sizeof(c); em if const(b == c)",
+           Compile("public class Main { public static void main(char[][] a) { const int c = sizeof(int); const int b = sizeof(c); if const (b == c) { } } }", "Main.vy"), true);
+    Expect("int comum (nao const) em if const -> not-constant-expression",
+           Compile("public class Main { public static void main(char[][] a) { int c = sizeof(int); int b = sizeof(c); if const (b == c) { } } }", "Main.vy"), false, "not-constant-expression");
+    Expect("sizeof de array -> type-mismatch",
+           Compile("public class Main { public static void main(char[][] a) { char[] s = \"ab\"; int n = sizeof(s); } }", "Main.vy"), false, "type-mismatch");
+    Expect("sizeof de nome desconhecido -> undeclared-identifier",
+           Compile("public class Main { public static void main(char[][] a) { int n = sizeof(Desconhecido); } }", "Main.vy"), false, "undeclared-identifier");
+
+    // ---- Namespace de arquivo e de bloco (v5) -------------------------------------------------
+    // Arquivo Player.vy: classe Player dentro do namespace nome. Sem entry point (require_entry = false).
+    Expect("namespace nome; com classe compila",
+           Compile("namespace nome; class Player { public static void Start() { } }", "Player.vy", false), true);
+    Expect("acesso qualificado nome.Player.Start() dentro do arquivo",
+           Compile("namespace nome; class Player { public static void Start() { } "
+                   "public static void Run() { nome.Player.Start(); } }", "Player.vy", false), true);
+    Expect("membro inexistente via nome.Player.Missing() -> erro",
+           Compile("namespace nome; class Player { public static void Run() { nome.Player.Missing(); } }",
+                   "Player.vy", false), false);
+    Expect("namespace de bloco com classe compila",
+           Compile("namespace nome { class Player { public static void Start() { } } }", "Player.vy", false), true);
+    Expect("public class dentro de namespace de arquivo -> invalid-namespace",
+           Compile("namespace nome; public class Main { public static void main() { } }", "Main.vy"),
+           false, "invalid-namespace");
+    Expect("public class dentro de bloco de namespace -> invalid-namespace",
+           Compile("namespace nome { public class Main { public static void main() { } } }", "Main.vy"),
+           false, "invalid-namespace");
+    Expect("namespace de arquivo depois de declaracao -> invalid-namespace",
+           Compile("class Player { } namespace nome;", "Player.vy", false), false, "invalid-namespace");
+    Expect("dois namespace de arquivo -> invalid-namespace",
+           Compile("namespace nome; namespace outro; class Player { }", "Player.vy", false),
+           false, "invalid-namespace");
+    Expect("namespace com nome composto -> invalid-namespace",
+           Compile("namespace a.b; class Player { }", "Player.vy", false), false, "invalid-namespace");
+    Expect("namespace sem public continua sem entry point obrigatorio",
+           Compile("public class Main { public static void main(char[][] a) { } } namespace nome { }", "Main.vy"),
+           true);
+
     std::cout << (failures == 0 ? "ALL OK" : "FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }

@@ -96,6 +96,7 @@ namespace vysionc
         __By_Declaration.clear();
         __Classes.clear();
         __Interfaces.clear();
+        __File_Scope = nullptr;
         __Stack.clear();
         __Scopes.clear();
         __Global = Create_Scope(ScopeKind::Global, nullptr);
@@ -135,12 +136,60 @@ namespace vysionc
         return __Scopes.back().get();
     }
 
+    Scope& Resolver::Top_Scope()
+    {
+        return __File_Scope ? *__File_Scope : *__Global;
+    }
+
+    // `namespace nome;` abre o namespace do arquivo: as declarações seguintes entram nele.
+    // `namespace nome { ... }` declara um bloco; o conteúdo entra no namespace enquanto é declarado.
+    void Resolver::Declare_Namespace(const nodes::NamespaceDecl& decl)
+    {
+        if(!decl.name || decl.name->Names.size() != 1)
+        {
+            return;   // validado pelo Validator (um único nome por namespace nesta versão)
+        }
+
+        auto symbol = std::make_unique<Symbol>();
+        symbol->name = decl.name->Names[0];
+        symbol->kind = vysionc::AstIds::NAMESPACE_DECL;
+        symbol->declaration = &decl;
+        symbol->access = LexerIds::PUBLIC;
+        symbol->home = &Top_Scope();
+        Symbol* ns = Declare(Top_Scope(), std::move(symbol), decl);
+        if(!ns)
+        {
+            return;
+        }
+
+        Scope* body = Create_Scope(ScopeKind::Namespace, &Top_Scope());
+        body->owner = ns;
+        ns->body = body;
+
+        if(decl.is_file_level)
+        {
+            __File_Scope = body;
+            return;
+        }
+
+        Scope* saved = __File_Scope;
+        __File_Scope = body;
+        for(const auto& inner : decl.declarations)
+        {
+            if(inner)
+            {
+                Declare_Top_Level(*inner);
+            }
+        }
+        __File_Scope = saved;
+    }
+
     void Resolver::Declare_Top_Level(const nodes::node& node)
     {
         switch(node.id)
         {
             case vysionc::AstIds::VAR_DECL:
-                Declare_Variable(static_cast<const nodes::VarDecl&>(node), *__Global);
+                Declare_Variable(static_cast<const nodes::VarDecl&>(node), Top_Scope());
                 break;
 
             case vysionc::AstIds::VOLATILE_DECL:
@@ -148,7 +197,7 @@ namespace vysionc
                 const auto& wrapper = static_cast<const nodes::VolatileDecl&>(node);
                 if(wrapper.var)
                 {
-                    Declare_Variable(*wrapper.var, *__Global);
+                    Declare_Variable(*wrapper.var, Top_Scope());
                 }
                 break;
             }
@@ -161,26 +210,30 @@ namespace vysionc
                 const nodes::ClassDecl* cls = As_Class(node);
                 if(cls)
                 {
-                    Declare_Class(*cls, node, *__Global, node.id == vysionc::AstIds::SEALED_DECL,
+                    Declare_Class(*cls, node, Top_Scope(), node.id == vysionc::AstIds::SEALED_DECL,
                                   nullptr, LexerIds::PUBLIC);
                 }
                 break;
             }
 
             case vysionc::AstIds::FUNC_DECL:
-                Declare_Function(static_cast<const nodes::FuncDecl&>(node), *__Global, nullptr, LexerIds::PUBLIC);
+                Declare_Function(static_cast<const nodes::FuncDecl&>(node), Top_Scope(), nullptr, LexerIds::PUBLIC);
                 break;
 
             case vysionc::AstIds::ENUM_DECL:
-                Declare_Enum(static_cast<const nodes::EnumDecl&>(node), node, *__Global, nullptr, LexerIds::PUBLIC);
+                Declare_Enum(static_cast<const nodes::EnumDecl&>(node), node, Top_Scope(), nullptr, LexerIds::PUBLIC);
                 break;
 
             case vysionc::AstIds::UNION_DECL:
-                Declare_Union(static_cast<const nodes::UnionDecl&>(node), node, *__Global, LexerIds::PUBLIC);
+                Declare_Union(static_cast<const nodes::UnionDecl&>(node), node, Top_Scope(), LexerIds::PUBLIC);
                 break;
 
             case vysionc::AstIds::INTERFACE_DECL:
-                Declare_Interface(static_cast<const nodes::InterfaceDecl&>(node), node, *__Global, LexerIds::PUBLIC);
+                Declare_Interface(static_cast<const nodes::InterfaceDecl&>(node), node, Top_Scope(), LexerIds::PUBLIC);
+                break;
+
+            case vysionc::AstIds::NAMESPACE_DECL:
+                Declare_Namespace(static_cast<const nodes::NamespaceDecl&>(node));
                 break;
 
             case vysionc::AstIds::ASYNC_DECL:
@@ -188,7 +241,7 @@ namespace vysionc
                 const auto& wrapper = static_cast<const nodes::AsyncDecl&>(node);
                 if(wrapper.func)
                 {
-                    Declare_Function(*wrapper.func, *__Global, nullptr, LexerIds::PUBLIC);
+                    Declare_Function(*wrapper.func, Top_Scope(), nullptr, LexerIds::PUBLIC);
                 }
                 break;
             }

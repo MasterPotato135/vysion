@@ -7,6 +7,7 @@
 #include <sema/validator.hpp>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -70,6 +71,11 @@ namespace vysionc
         std::vector<const Symbol*> __Classes;
         std::unordered_set<const Symbol*> __Resolving_Initializer_Types;
         int __Non_Constant_Calls = 0;
+
+        // Valor de sizeof já calculado na análise (chave: nó SizeofExpr). Usado pela avaliação de constantes.
+        std::unordered_map<const nodes::node*, int64_t> __Sizeof_Values;
+
+        bool Is_Variable_Name(const nodes::Type& type);
 
         void Error(DiagnosticKind kind, const nodes::node* origin, const std::string& element,
                    const std::string& message);

@@ -27,10 +27,70 @@ namespace vysionc
     {
     }
 
+    // Toda classe pública é entry point: ela não pode ficar dentro de um namespace.
+    void Validator::Check_Public_In_Namespace(const nodes::node& node)
+    {
+        const nodes::ClassDecl* cls = Resolver::As_Class(node);
+        if(cls && cls->is_public)
+        {
+            __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_NAMESPACE, cls, cls->name,
+                                 "A classe pública '" + cls->name + "' não pode ficar dentro de um namespace: " +
+                                 "ela é o entry point do programa.");
+        }
+    }
+
     bool Validator::Validate_Global_Scope(const nodes::node& node)
     {
+        if(node.id != vysionc::AstIds::NAMESPACE_DECL)
+        {
+            if(__File_Namespace)
+            {
+                Check_Public_In_Namespace(node);
+            }
+            __Other_Declarations = true;
+        }
+
         switch(node.id)
         {
+            case vysionc::AstIds::NAMESPACE_DECL:
+            {
+                const auto& ns = static_cast<const nodes::NamespaceDecl&>(node);
+                if(!ns.name || ns.name->Names.size() != 1)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_NAMESPACE, &node, "",
+                                         "Um namespace deve ter um único nome nesta versão.");
+                    return false;
+                }
+                if(!ns.is_file_level)
+                {
+                    bool valid = true;
+                    for(const auto& inner : ns.declarations)
+                    {
+                        if(!inner)
+                        {
+                            continue;
+                        }
+                        Check_Public_In_Namespace(*inner);
+                        valid = Validate_Global_Scope(*inner) && valid;
+                    }
+                    return valid;
+                }
+                if(__File_Namespace)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_NAMESPACE, &node, ns.name->Names[0],
+                                         "O arquivo já declara um namespace; use apenas um 'namespace nome;'.");
+                    return false;
+                }
+                if(__Other_Declarations)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_NAMESPACE, &node, ns.name->Names[0],
+                                         "O 'namespace nome;' deve ser a primeira declaração do arquivo.");
+                    return false;
+                }
+                __File_Namespace = true;
+                return true;
+            }
+
             case vysionc::AstIds::VAR_DECL:
             case vysionc::AstIds::VOLATILE_DECL:
             case vysionc::AstIds::CLASS_DECL:

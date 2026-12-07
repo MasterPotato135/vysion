@@ -48,7 +48,8 @@ namespace vysionc
         PUBLIC_CLASS_NAMED_MAIN,  // a public class cannot be named 'main'
         NOT_CONSTANT_EXPRESSION,  // value required at compile time is not constant
         INVALID_UNION,            // union sem dois tipos distintos, ou com tipo repetido/aninhado
-        INVALID_INTERFACE         // assinatura de interface inválida (corpo, tipo desconhecido)
+        INVALID_INTERFACE,        // assinatura de interface inválida (corpo, tipo desconhecido)
+        INVALID_NAMESPACE         // namespace mal posicionado, com nome composto ou com classe pública dentro
     };
 
     struct SourceLocation

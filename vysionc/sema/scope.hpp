@@ -14,7 +14,8 @@ namespace vysionc
         Global,
         Class,
         Function,
-        Block
+        Block,
+        Namespace
     };
 
     // Escopo léxico. Possui os símbolos declarados diretamente nele e

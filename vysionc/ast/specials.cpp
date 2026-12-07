@@ -107,19 +107,33 @@ namespace vysionc
         auto sizeof_expr = std::make_unique<nodes::SizeofExpr>();
         sizeof_expr->id = vysionc::AstIds::SIZEOF_EXPR;
 
+        // Um nome simples (ex.: c) pode ser tipo ou variável: as duas leituras são guardadas
+        // e o checker escolhe a que resolve.
         int inner = __Cursor;
-        sizeof_expr->type = Node_Cast<nodes::Type>(Transform_Type());
-        if(!sizeof_expr->type || !Check_Token(LexerIds::RIGHT_PAREN))
+        auto type = Node_Cast<nodes::Type>(Transform_Type());
+        const bool type_ok = type && Check_Token(LexerIds::RIGHT_PAREN);
+        const int after_type = __Cursor;
+
+        __Cursor = inner;
+        auto expr = Node_Cast<nodes::Expr>(Transform_Expression());
+        const bool expr_ok = expr && Check_Token(LexerIds::RIGHT_PAREN);
+        const int after_expr = __Cursor;
+
+        if(!type_ok && !expr_ok)
         {
-            __Cursor = inner;
-            sizeof_expr->type.reset();
-            sizeof_expr->expr = Node_Cast<nodes::Expr>(Transform_Expression());
-            if(!sizeof_expr->expr)
-            {
-                __Cursor = start;
-                return nullptr;
-            }
+            __Cursor = start;
+            return nullptr;
         }
+
+        if(type_ok)
+        {
+            sizeof_expr->type = std::move(type);
+        }
+        if(expr_ok)
+        {
+            sizeof_expr->expr = std::move(expr);
+        }
+        __Cursor = type_ok ? after_type : after_expr;
 
         if(!Match_Token(LexerIds::RIGHT_PAREN))
         {

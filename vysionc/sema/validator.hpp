@@ -21,6 +21,10 @@ namespace vysionc
         void Link_Inheritance(const std::vector<Symbol*>& classes);
         void Link_Interfaces(const std::vector<Symbol*>& interfaces);
 
+        bool __File_Namespace = false;       // o arquivo já declarou `namespace nome;`
+        bool __Other_Declarations = false;   // já há declarações antes de um namespace de arquivo
+        void Check_Public_In_Namespace(const nodes::node& node);
+
         // Regras de membros: modificadores, overrides e destrutores.
         void Validate_Class(const Symbol& cls);
 
