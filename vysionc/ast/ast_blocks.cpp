@@ -67,6 +67,17 @@ namespace vysionc
         auto member = std::make_unique<nodes::ClassMember>();
         member->id = vysionc::AstIds::CLASS_MEMBER;
 
+        // 'static' written before the access modifier applies to the whole member.
+        bool leading_static = false;
+        if(Check_Token(LexerIds::STATIC) &&
+           (ParserStatement::Is(__tokens, __Cursor + 1, LexerIds::PUBLIC) ||
+            ParserStatement::Is(__tokens, __Cursor + 1, LexerIds::PRIVATE) ||
+            ParserStatement::Is(__tokens, __Cursor + 1, LexerIds::PROTECTED)))
+        {
+            Advance_Token();
+            leading_static = true;
+        }
+
         auto access = Node_Cast<nodes::AccessModifier>(Transform_AccessModifier());
         if(access)
         {
@@ -93,6 +104,14 @@ namespace vysionc
             auto inner = (this->*rule)();
             if(inner)
             {
+                if(leading_static && inner->id == vysionc::AstIds::FIELD_DECL)
+                {
+                    static_cast<nodes::FieldDecl&>(*inner).is_static = true;
+                }
+                else if(leading_static && inner->id == vysionc::AstIds::FUNC_DECL)
+                {
+                    static_cast<nodes::FuncDecl&>(*inner).is_static = true;
+                }
                 member->member = std::move(inner);
                 return member;
             }
@@ -237,6 +256,7 @@ namespace vysionc
         int start = __Cursor;
         auto field = std::make_unique<nodes::FieldDecl>();
         field->id = vysionc::AstIds::FIELD_DECL;
+        field->is_static = Match_Token(LexerIds::STATIC);
         field->type = Node_Cast<nodes::Type>(Transform_Type());
         if(!field->type || !Check_Token(LexerIds::UNKNOWN))
         {

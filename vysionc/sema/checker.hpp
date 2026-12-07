@@ -112,6 +112,10 @@ namespace vysionc
         Expr_Result Analyze_Call(const nodes::CallExpr& call, const Expr_Result& callee,
                                  const std::vector<Expr_Result>& arguments);
         Expr_Result Analyze_Member(const nodes::MemberExpr& member, const Expr_Result& object);
+        Expr_Result Analyze_Member_Path(const std::vector<std::string>& names, const TypeInfo& start,
+                                        const nodes::node& origin);
+        void Check_Constructor_Call(const Symbol& klass, const nodes::node& origin,
+                                    const std::vector<Expr_Result>& arguments);
         Expr_Result Analyze_Lambda(const nodes::LambdaExpr& lambda);
 
         Function_Context* Current_Function();

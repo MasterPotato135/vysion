@@ -730,6 +730,39 @@ namespace vysionc
             return nullptr;
         }
 
+        // Grammar: new [const] TYPE [ [auto] | [EXPR] ] ( [EXPR, ...] )
+        //          new [const] TYPE [ [auto] | [EXPR] ] LITERAL
+        // The array part comes first, as in parser/expressions.cpp.
+        if(Match_Token(LexerIds::LEFT_BRACKET))
+        {
+            expr->is_array = true;
+            if(Match_Token(LexerIds::AUTO))
+            {
+                expr->is_auto_size = true;
+            }
+            else
+            {
+                expr->size = Node_Cast<nodes::Expr>(Transform_Expression());
+                if(!expr->size)
+                {
+                    return nullptr;
+                }
+            }
+
+            if(!Match_Token(LexerIds::RIGHT_BRACKET))
+            {
+                return nullptr;
+            }
+
+            // Literal initializer: new char[auto]"Hello World"
+            auto literal = Transform_Literal();
+            if(literal)
+            {
+                expr->init = Node_Cast<nodes::Expr>(std::move(literal));
+                return expr;
+            }
+        }
+
         if(Match_Token(LexerIds::LEFT_PAREN))
         {
             while(Has_Token() && !Check_Token(LexerIds::RIGHT_PAREN))
@@ -748,15 +781,6 @@ namespace vysionc
             }
 
             if(!Match_Token(LexerIds::RIGHT_PAREN))
-            {
-                return nullptr;
-            }
-        }
-
-        if(Match_Token(LexerIds::LEFT_BRACKET))
-        {
-            expr->size = Node_Cast<nodes::Expr>(Transform_Expression());
-            if(!expr->size || !Match_Token(LexerIds::RIGHT_BRACKET))
             {
                 return nullptr;
             }

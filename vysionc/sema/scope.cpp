@@ -10,9 +10,14 @@ namespace vysionc
     {
         std::vector<Symbol*>& bucket = __Index[symbol->name];
 
+        // Functions and constructors may overload each other when their signatures differ.
+        auto overloadable = [](const Symbol& s) {
+            return s.kind == vysionc::AstIds::FUNC_DECL || s.kind == vysionc::AstIds::CONSTRUCTOR_DECL;
+        };
+
         for(const Symbol* other : bucket)
         {
-            bool overload = other->Is_Function() && symbol->Is_Function() &&
+            bool overload = overloadable(*other) && overloadable(*symbol) &&
                             other->signature != symbol->signature;
             if(!overload)
             {

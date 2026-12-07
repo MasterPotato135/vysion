@@ -45,14 +45,119 @@ namespace vysionc
             }
         }
 
+        // Integer promotion: operands narrower than int are evaluated as int.
+        LexerIds Promote(LexerIds base)
+        {
+            return Integer_Bits(base) < 32 ? LexerIds::INT : base;
+        }
+
+        // Builds the integral primitive with the given width and signedness (width is 32 or 64 here).
+        LexerIds Integer_Result(int bits, bool is_unsigned)
+        {
+            if(bits <= 32)
+            {
+                return is_unsigned ? LexerIds::UINT : LexerIds::INT;
+            }
+            return is_unsigned ? LexerIds::ULONG : LexerIds::LONG;
+        }
+
+        // Usual arithmetic conversions between two promoted integral types.
+        // Same signedness keeps the wider type. Mixed signedness picks the unsigned type
+        // when it is at least as wide as the signed one, otherwise the wider signed type.
+        LexerIds Common_Integer(LexerIds a, LexerIds b)
+        {
+            const int a_bits = Integer_Bits(a);
+            const int b_bits = Integer_Bits(b);
+            const bool a_unsigned = Is_Unsigned_Integer(a);
+            const bool b_unsigned = Is_Unsigned_Integer(b);
+
+            if(a_unsigned == b_unsigned)
+            {
+                return Integer_Result(a_bits > b_bits ? a_bits : b_bits, a_unsigned);
+            }
+
+            const int unsigned_bits = a_unsigned ? a_bits : b_bits;
+            const int signed_bits = a_unsigned ? b_bits : a_bits;
+            if(unsigned_bits >= signed_bits)
+            {
+                return Integer_Result(unsigned_bits, true);
+            }
+            return Integer_Result(signed_bits, false);
+        }
+
+        // True when every value of 'from' is representable in 'to'.
+        bool Integer_Lossless(LexerIds from, LexerIds to)
+        {
+            const int from_bits = Integer_Bits(from);
+            const int to_bits = Integer_Bits(to);
+            const bool from_unsigned = Is_Unsigned_Integer(from);
+            const bool to_unsigned = Is_Unsigned_Integer(to);
+
+            if(from_unsigned == to_unsigned)
+            {
+                return from_bits <= to_bits;
+            }
+            if(from_unsigned && !to_unsigned)
+            {
+                return from_bits < to_bits;
+            }
+            // A signed source never fits an unsigned target, even when it is wider.
+            return false;
+        }
+
         TypeInfo Arithmetic_Result(const TypeInfo& left, const TypeInfo& right)
         {
+            // Floating point wins over integers. DOUBLE wins over FLOAT.
             if(left.Is_Floating() || right.Is_Floating())
             {
-                return TypeInfo::Primitive(LexerIds::DOUBLE);
+                const bool any_double = (left.Is_Floating() && left.base == LexerIds::DOUBLE) ||
+                                        (right.Is_Floating() && right.base == LexerIds::DOUBLE);
+                return TypeInfo::Primitive(any_double ? LexerIds::DOUBLE : LexerIds::FLOAT);
             }
-            return TypeInfo::Primitive(LexerIds::INT);
+            return TypeInfo::Primitive(Common_Integer(Promote(left.base), Promote(right.base)));
         }
+    }
+
+    int Integer_Bits(LexerIds base)
+    {
+        switch(base)
+        {
+            case LexerIds::CHAR:
+            case LexerIds::BYTE:    return 8;
+            case LexerIds::SHORT:
+            case LexerIds::USHORT:  return 16;
+            case LexerIds::INT:
+            case LexerIds::UINT:    return 32;
+            case LexerIds::LONG:
+            case LexerIds::ULONG:   return 64;
+            default:                return 0;
+        }
+    }
+
+    bool Is_Unsigned_Integer(LexerIds base)
+    {
+        return base == LexerIds::BYTE || base == LexerIds::USHORT ||
+               base == LexerIds::UINT || base == LexerIds::ULONG;
+    }
+
+    bool Integer_Fits(LexerIds base, int64_t value)
+    {
+        const int bits = Integer_Bits(base);
+        if(bits == 0)
+        {
+            return false;
+        }
+        if(bits == 64)
+        {
+            // int64_t holds every value of the 64-bit signed type; only negative values miss the unsigned one.
+            return !Is_Unsigned_Integer(base) || value >= 0;
+        }
+        if(Is_Unsigned_Integer(base))
+        {
+            return value >= 0 && value <= (static_cast<int64_t>(1) << bits) - 1;
+        }
+        const int64_t limit = static_cast<int64_t>(1) << (bits - 1);
+        return value >= -limit && value <= limit - 1;
     }
 
     TypeInfo TypeInfo::Unknown()
@@ -307,7 +412,19 @@ namespace vysionc
 
         if(from.Is_Numeric() && to.Is_Numeric())
         {
-            return (to.Is_Integral() && from.Is_Floating()) ? Conversion::Narrowing : Conversion::Implicit;
+            if(to.Is_Integral() && from.Is_Floating())
+            {
+                return Conversion::Narrowing;
+            }
+            if(from.Is_Integral() && to.Is_Integral())
+            {
+                return Integer_Lossless(from.base, to.base) ? Conversion::Implicit : Conversion::Narrowing;
+            }
+            if(from.base == LexerIds::DOUBLE && to.base == LexerIds::FLOAT)
+            {
+                return Conversion::Narrowing;
+            }
+            return Conversion::Implicit;
         }
 
         if(from.klass && to.klass && from.pointers == 0 && to.pointers == 0 &&
@@ -370,7 +487,13 @@ namespace vysionc
                 }
                 if(left.Is_Integral() && right.Is_Integral())
                 {
-                    return TypeInfo::Primitive(LexerIds::INT);
+                    // Shifts keep the promoted type of the left operand. Other bitwise
+                    // operators use the usual arithmetic conversions.
+                    if(op == LexerIds::OP_SHIFT_LEFT || op == LexerIds::OP_SHIFT_RIGHT)
+                    {
+                        return TypeInfo::Primitive(Promote(left.base));
+                    }
+                    return TypeInfo::Primitive(Common_Integer(Promote(left.base), Promote(right.base)));
                 }
                 valid = false;
                 return TypeInfo::Unknown();

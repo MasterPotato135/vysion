@@ -5,6 +5,7 @@
 #include <lexer/tokenizer.hpp>
 #include <lexer/lexer_tables.hpp>
 #include <sema/sema.hpp>
+#include <sema/type_checker.hpp>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -76,6 +77,17 @@ namespace
                 std::cout << "      " << e << "\n";
             }
         }
+    }
+}
+
+// Direct checks for helpers that have no diagnostic of their own.
+static void Expect_Value(const char* name, bool got, bool want)
+{
+    bool pass = got == want;
+    std::cout << (pass ? "PASS " : "FAIL ") << name << "\n";
+    if(!pass)
+    {
+        ++failures;
     }
 }
 
@@ -217,6 +229,179 @@ int main(int argc, char** argv)
     Expect("promise<int> is not assignable to promise<boolean>",
            Compile("public class Main { " + async_work + " public static void main() { promise<boolean> q = work(); } }", "Main.vy"), false,
            "type-mismatch");
+
+    // ---- Priority 1: primitive types -------------------------------------------------------------
+    // Integer ranges follow the backend layout: char and byte are 8 bits, the signedness is fixed per type.
+    Expect_Value("Integer_Bits: char/byte are 8 bits", vysionc::Integer_Bits(vysionc::LexerIds::CHAR) == 8 &&
+                 vysionc::Integer_Bits(vysionc::LexerIds::BYTE) == 8, true);
+    Expect_Value("Integer_Bits: non-integral types are 0", vysionc::Integer_Bits(vysionc::LexerIds::BOOLEAN) == 0, true);
+    Expect_Value("Integer_Fits: byte 255 fits", vysionc::Integer_Fits(vysionc::LexerIds::BYTE, 255), true);
+    Expect_Value("Integer_Fits: byte 256 does not fit", vysionc::Integer_Fits(vysionc::LexerIds::BYTE, 256), false);
+    Expect_Value("Integer_Fits: char -128 fits", vysionc::Integer_Fits(vysionc::LexerIds::CHAR, -128), true);
+    Expect_Value("Integer_Fits: char 128 does not fit", vysionc::Integer_Fits(vysionc::LexerIds::CHAR, 128), false);
+    Expect_Value("Integer_Fits: uint -1 does not fit", vysionc::Integer_Fits(vysionc::LexerIds::UINT, -1), false);
+    Expect_Value("Integer_Fits: ulong 0 fits", vysionc::Integer_Fits(vysionc::LexerIds::ULONG, 0), true);
+
+    Expect("byte constant 300 is out of range",
+           Compile("public class Main { public static void main(char[][] argv) { byte a = 300; } }", "Main.vy"),
+           false, "constant-out-of-range");
+    Expect("byte constant 200 fits",
+           Compile("public class Main { public static void main(char[][] argv) { byte a = 200; } }", "Main.vy"), true);
+    Expect("negative constant into uint is out of range",
+           Compile("public class Main { public static void main(char[][] argv) { uint u = -1; } }", "Main.vy"),
+           false, "constant-out-of-range");
+    Expect("int variable into char is a warning, not an error",
+           Compile("public class Main { public static void main(char[][] argv) { int x = 5; char c = x; } }", "Main.vy"),
+           true);
+    Expect("uint + uint compiles",
+           Compile("public class Main { public static void main(char[][] argv) { uint a = 1; uint b = 2; uint c = a + b; } }", "Main.vy"),
+           true);
+    Expect("long * int compiles into long",
+           Compile("public class Main { public static void main(char[][] argv) { long a = 1; int b = 2; long c = a * b; } }", "Main.vy"),
+           true);
+    Expect("char literal into char",
+           Compile("public class Main { public static void main(char[][] argv) { char c = 'a'; } }", "Main.vy"), true);
+
+    // Booleans and null: regras.txt uses True/False, and also true/false in the while example; Null is the null reference.
+    Expect("boolean literals true and false",
+           Compile("public class Main { public static void main(char[][] argv) { boolean a = true; boolean b = false; boolean c = True; } }", "Main.vy"),
+           true);
+    Expect("Null keyword assigns to a class reference",
+           Compile("public class Main { class P { } public static void main(char[][] argv) { } }", "Main.vy"), false);
+    Expect("Null keyword assigns to an array",
+           Compile("public class Main { public static void main(char[][] argv) { char[] s = Null; } }", "Main.vy"), true);
+    Expect("Null keyword cannot be assigned to int",
+           Compile("public class Main { public static void main(char[][] argv) { int x = Null; } }", "Main.vy"),
+           false, "type-mismatch");
+
+    // ---- Priority 1: strings ----------------------------------------------------------------------
+    Expect("string literal initializes char[]",
+           Compile("public class Main { public static void main(char[][] argv) { char[] b = \"abc\"; } }", "Main.vy"), true);
+    Expect("string literal into int is a type error",
+           Compile("public class Main { public static void main(char[][] argv) { int x = \"abc\"; } }", "Main.vy"),
+           false, "type-mismatch");
+
+    // ---- Priority 1: arrays -----------------------------------------------------------------------
+    Expect("new char[10] is a char[]",
+           Compile("public class Main { public static void main(char[][] argv) { char[] b = new char[10]; b[0] = 'a'; } }", "Main.vy"),
+           true);
+    Expect("new const char[10] is a char[]",
+           Compile("public class Main { public static void main(char[][] argv) { const char[] b = new const char[10]; } }", "Main.vy"),
+           true);
+    Expect("new char[auto] with a literal initializer",
+           Compile("public class Main { public static void main(char[][] argv) { char[] b = new char[auto]\"Hello World\"; } }", "Main.vy"),
+           true);
+    Expect("new char[auto] without a literal -> error",
+           Compile("public class Main { public static void main(char[][] argv) { char[] b = new char[auto]; } }", "Main.vy"),
+           false, "invalid-array-size");
+    Expect("new char[-1] -> negative size error",
+           Compile("public class Main { public static void main(char[][] argv) { char[] b = new char[-1]; } }", "Main.vy"),
+           false, "invalid-array-size");
+    Expect("new char[\"x\"] -> non-integer size error",
+           Compile("public class Main { public static void main(char[][] argv) { char[] b = new char[\"x\"]; } }", "Main.vy"),
+           false, "invalid-array-size");
+    Expect("new char[10] into int is a type error",
+           Compile("public class Main { public static void main(char[][] argv) { int x = new char[10]; } }", "Main.vy"),
+           false, "type-mismatch");
+    Expect("new int[auto] with a char literal -> type error",
+           Compile("public class Main { public static void main(char[][] argv) { int[] b = new int[auto]\"abc\"; } }", "Main.vy"),
+           false, "type-mismatch");
+
+    // ---- Priority 1: variables, classes and members -----------------------------------------------
+    Expect("instance field read",
+           Compile("public class Main { public int x; public static void main(char[][] argv) { Main p = new Main(); int y = p.x; } }", "Main.vy"),
+           true);
+    Expect("instance field write",
+           Compile("public class Main { public int x; public static void main(char[][] argv) { Main p = new Main(); p.x = 4; } }", "Main.vy"),
+           true);
+    Expect("instance method call",
+           Compile("public class Main { public int x; public void m() { x = 1; } public static void main(char[][] argv) { Main p = new Main(); p.m(); } }", "Main.vy"),
+           true);
+    Expect("instance field with wrong type -> type error",
+           Compile("public class Main { public char[] s; public static void main(char[][] argv) { Main p = new Main(); int y = p.s; } }", "Main.vy"),
+           false, "type-mismatch");
+    Expect("unknown member -> undeclared-member",
+           Compile("public class Main { public int x; public static void main(char[][] argv) { Main p = new Main(); int y = p.nope; } }", "Main.vy"),
+           false, "undeclared-member");
+    Expect("member access on int -> undeclared-member",
+           Compile("public class Main { public static void main(char[][] argv) { int a = 1; int b = a.x; } }", "Main.vy"),
+           false, "undeclared-member");
+    Expect("instance method wrong arity -> invalid-arguments",
+           Compile("public class Main { public void m(int a) { } public static void main(char[][] argv) { Main p = new Main(); p.m(); } }", "Main.vy"),
+           false, "invalid-arguments");
+    Expect("this.x inside an instance method",
+           Compile("public class Main { public int x; public void m() { this.x = 2; } public static void main(char[][] argv) { } }", "Main.vy"),
+           true);
+    Expect("this.x inside a static method -> invalid-context",
+           Compile("public class Main { public int x; public static void main(char[][] argv) { int y = this.x; } }", "Main.vy"),
+           false, "invalid-context");
+    Expect("reference alias shares the same object",
+           Compile("public class Main { public int x; public static void main(char[][] argv) { Main p = new Main(); Main r = p; r.x = 1; } }", "Main.vy"),
+           true);
+    Expect("array length call still works",
+           Compile("public class Main { public static void main(char[][] argv) { char[] b = \"abc\"; int n = b.size(); } }", "Main.vy"),
+           true);
+
+    // ---- Priority 1: constructors and destructors -------------------------------------------------
+    Expect("constructor with matching argument",
+           Compile("public class Main { public int x; public Main(int v) { x = v; } public static void main(char[][] argv) { Main p = new Main(3); } }", "Main.vy"),
+           true);
+    Expect("constructor with wrong arity -> invalid-arguments",
+           Compile("public class Main { public int x; public Main(int v) { x = v; } public static void main(char[][] argv) { Main p = new Main(); } }", "Main.vy"),
+           false, "invalid-arguments");
+    Expect("constructor with wrong type -> invalid-arguments",
+           Compile("public class Main { public int x; public Main(int v) { x = v; } public static void main(char[][] argv) { Main p = new Main(\"s\"); } }", "Main.vy"),
+           false, "invalid-arguments");
+    Expect("constructors overload by parameter type",
+           Compile("public class Main { public int x; public Main(int v) { x = v; } public Main(char[] s) { x = 0; } public static void main(char[][] argv) { Main a = new Main(1); Main b = new Main(\"s\"); } }", "Main.vy"),
+           true);
+    Expect("two constructors with the same signature -> duplicate-declaration",
+           Compile("public class Main { public Main(int v) { } public Main(int w) { } public static void main(char[][] argv) { } }", "Main.vy"),
+           false, "duplicate-declaration");
+    Expect("class without constructor rejects arguments",
+           Compile("public class Main { public int x; public static void main(char[][] argv) { Main p = new Main(1); } }", "Main.vy"),
+           false, "invalid-arguments");
+    Expect("class without constructor accepts no arguments",
+           Compile("public class Main { public int x; public static void main(char[][] argv) { Main p = new Main(); } }", "Main.vy"), true);
+    Expect("constructor with default parameter",
+           Compile("public class Main { public int x; public Main(int v = 0) { x = v; } public static void main(char[][] argv) { Main p = new Main(); } }", "Main.vy"),
+           true);
+    Expect("constructor defaulted with = default",
+           Compile("public class Main { public int x; public Main() = default; public static void main(char[][] argv) { Main p = new Main(); } }", "Main.vy"),
+           true);
+    Expect("destructor declared once",
+           Compile("public class Main { public ~Main() { } public static void main(char[][] argv) { Main p = new Main(); } }", "Main.vy"),
+           true);
+    Expect("two destructors -> duplicate-declaration",
+           Compile("public class Main { public ~Main() { } public ~Main() { } public static void main(char[][] argv) { } }", "Main.vy"),
+           false, "duplicate-declaration");
+
+    // ---- Priority 1: static fields -----------------------------------------------------------------
+    Expect("public static field without initializer",
+           Compile("public class Main { public static int g; public static void main(char[][] argv) { } }", "Main.vy"), true);
+    Expect("public static field with initializer",
+           Compile("public class Main { public static int g = 5; public static void main(char[][] argv) { g = 1; } }", "Main.vy"), true);
+    Expect("static field with wrong initializer type -> type error",
+           Compile("public class Main { public static int g = \"x\"; public static void main(char[][] argv) { } }", "Main.vy"),
+           false, "type-mismatch");
+
+    Expect("static public field order",
+           Compile("public class Main { static public int g = 5; public static void main(char[][] argv) { g = 1; } }", "Main.vy"), true);
+    Expect("static public function order",
+           Compile("public class Main { static public void f() { } public static void main(char[][] argv) { } }", "Main.vy"), true);
+
+    // ---- Priority 1: tuples -----------------------------------------------------------------------
+    Expect("typed tuple construction",
+           Compile("public class Main { public static void main(char[][] argv) { tuple<int, char[]> v = new tuple<int, char[]>(0, \"Hello\"); } }", "Main.vy"),
+           true);
+    Expect("typed tuple item with wrong type -> type error",
+           Compile("public class Main { public static void main(char[][] argv) { tuple<int, char[]> v = new tuple<int, char[]>(\"x\", 0); } }", "Main.vy"),
+           false, "type-mismatch");
+    Expect("typed tuple with wrong item count -> invalid-arguments",
+           Compile("public class Main { public static void main(char[][] argv) { tuple<int, char[]> v = new tuple<int, char[]>(0); } }", "Main.vy"),
+           false, "invalid-arguments");
+    Expect("untyped tuple construction",
+           Compile("public class Main { public static void main(char[][] argv) { tuple v = new tuple(0, \"Hello\"); } }", "Main.vy"), true);
 
     std::cout << (failures == 0 ? "ALL OK" : "FAILURES") << "\n";
     return failures == 0 ? 0 : 1;

@@ -191,7 +191,15 @@ namespace vysionc
 
             std::unique_ptr<Type> type;
             std::vector<std::unique_ptr<Expr>> args;
+
+            // new T[...] creates an array of T.
+            bool is_array = false;
+            // new T[auto] takes its length from the literal initializer.
+            bool is_auto_size = false;
+            // Array length expression, e.g. the 10 in new char[10]. Null for [auto].
             std::unique_ptr<Expr> size;
+            // Optional literal initializer, e.g. the "Hello" in new char[auto]"Hello".
+            std::unique_ptr<Expr> init;
         };
 
         struct TupleExpr : Expr
@@ -589,6 +597,8 @@ namespace vysionc
             FieldDecl();
             ~FieldDecl();
 
+            // True for 'static' fields: one value shared by all instances of the class.
+            bool is_static = false;
             std::string name = "";
             std::unique_ptr<Type> type;
             std::unique_ptr<Expr> init;

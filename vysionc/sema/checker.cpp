@@ -23,12 +23,12 @@ namespace vysionc
             return parts;
         }
 
-        bool Accepts_Arity(const nodes::FuncDecl& function, std::size_t count)
+        bool Accepts_Arity(const std::vector<std::unique_ptr<nodes::item>>& params, std::size_t count)
         {
             std::size_t required = 0;
             std::size_t fixed = 0;
             bool variadic = false;
-            for(const auto& parameter : function.params)
+            for(const auto& parameter : params)
             {
                 if(!parameter)
                 {
@@ -1036,10 +1036,26 @@ namespace vysionc
         switch(__Types.Convert(actual, expected))
         {
             case Conversion::Narrowing:
+            {
+                // A constant integer is checked by its value, not by its type: byte b = 10; is accepted,
+                // byte b = 300; is rejected.
+                int64_t value = 0;
+                if(actual.Is_Integral() && expected.Is_Integral() && Evaluate_Constant(&origin, value, 0))
+                {
+                    if(Integer_Fits(expected.base, value))
+                    {
+                        break;
+                    }
+                    Error(DiagnosticKind::CONSTANT_OUT_OF_RANGE, &origin, element,
+                          "O valor " + std::to_string(value) + " não cabe no tipo '" +
+                          __Types.To_String(expected) + "'.");
+                    break;
+                }
                 __Diagnostics.Report(Severity::Warning, DiagnosticKind::NARROWING_CONVERSION, &origin, element,
                                      "Conversão de '" + __Types.To_String(from) + "' para '" +
                                      __Types.To_String(to) + "' pode causar perda de precisão.");
                 break;
+            }
 
             case Conversion::Incompatible:
                 Error(DiagnosticKind::TYPE_MISMATCH, &origin, element,
@@ -1091,6 +1107,15 @@ namespace vysionc
                 break;
 
             case vysionc::AstIds::STRING_LITERAL:
+            {
+                // A string literal is a char[] (regras.txt: char[] Buf = new char[auto]"Hello World").
+                TypeInfo text = TypeInfo::Primitive(LexerIds::CHAR);
+                text.arrays = 1;
+                result.type = text;
+                result.is_rvalue = true;
+                break;
+            }
+
             case vysionc::AstIds::FORMAT_LITERAL:
                 result.is_rvalue = true;
                 break;
@@ -1128,15 +1153,83 @@ namespace vysionc
             {
                 const auto& created = static_cast<const nodes::NewExpr&>(expression);
                 Check_Type(created.type.get(), expression);
+                std::vector<Expr_Result> arguments;
                 for(const auto& argument : created.args)
                 {
-                    Analyze_Expression(argument.get());
+                    arguments.push_back(Analyze_Expression(argument.get()));
                 }
-                Analyze_Expression(created.size.get());
+
+                // The length of new T[N] must be an integer and must not be negative when it is constant.
+                if(created.size)
+                {
+                    Expr_Result size = Analyze_Expression(created.size.get());
+                    int64_t length = 0;
+                    if(!size.type.is_unknown && !size.type.Is_Integral())
+                    {
+                        Error(DiagnosticKind::INVALID_ARRAY_SIZE, created.size.get(), "array",
+                              "O tamanho do array deve ser inteiro.");
+                    }
+                    else if(Evaluate_Constant(created.size.get(), length, 0) && length < 0)
+                    {
+                        Error(DiagnosticKind::INVALID_ARRAY_SIZE, created.size.get(), "array",
+                              "O tamanho do array não pode ser negativo.");
+                    }
+                }
+
+                // new T[auto] needs a literal to take its length from.
+                if(created.is_auto_size && !created.init)
+                {
+                    Error(DiagnosticKind::INVALID_ARRAY_SIZE, &expression, "array",
+                          "new T[auto] exige um inicializador literal.");
+                }
+
                 if(created.type)
                 {
                     result.type = __Types.From_Type(*created.type);
+                    if(created.is_array)
+                    {
+                        // new T[...] yields T[]: one more array level than the element type.
+                        result.type.arrays += 1;
+                    }
                 }
+
+                if(created.init)
+                {
+                    Expr_Result initializer = Analyze_Expression(created.init.get());
+                    if(!result.type.is_unknown)
+                    {
+                        Check_Assignable(initializer.type, result.type, *created.init, "array");
+                    }
+                }
+
+                // new Class(...) must match one of the class constructors.
+                if(created.type && !created.is_array && result.type.klass && !result.type.is_unknown &&
+                   result.type.pointers == 0 && result.type.arrays == 0)
+                {
+                    Check_Constructor_Call(*result.type.klass, expression, arguments);
+                }
+
+                // new tuple<T1, T2>(a, b): one argument per item, each convertible to its item type.
+                // An untyped 'tuple' carries no item types, so it is not checked here.
+                if(created.type && created.type->base == LexerIds::TUPLE && !created.type->args.empty() &&
+                   result.type.is_tuple)
+                {
+                    const auto& items = result.type.tuple_items;
+                    if(arguments.size() != items.size())
+                    {
+                        Error(DiagnosticKind::INVALID_ARGUMENTS, &expression, "tuple",
+                              "A tupla tem " + std::to_string(items.size()) + " item(ns), mas recebeu " +
+                              std::to_string(arguments.size()) + ".");
+                    }
+                    else
+                    {
+                        for(std::size_t i = 0; i < items.size(); ++i)
+                        {
+                            Check_Assignable(arguments[i].type, items[i], *created.args[i], "tuple");
+                        }
+                    }
+                }
+
                 result.is_rvalue = true;
                 break;
             }
@@ -1284,6 +1377,28 @@ namespace vysionc
                     result.is_rvalue = true;
                     return result;
                 }
+            }
+        }
+
+        // Member paths that start at 'this' or at a variable: this.x, p.x, p.m().
+        // Each segment after the first is a member of the type reached so far.
+        if(names.size() >= 2)
+        {
+            if(names[0] == "this")
+            {
+                if(__Classes.empty() || In_Static_Context())
+                {
+                    Error(DiagnosticKind::INVALID_CONTEXT, &origin, names[0],
+                          "'this' não pode ser usado fora de método de instância.");
+                    return result;
+                }
+                return Analyze_Member_Path(names, TypeInfo::Class(__Classes.back()), origin);
+            }
+
+            Lookup head = __Resolver.Find(names[0], __Resolver.Current());
+            if(head.symbols.size() == 1 && head.symbols[0]->Is_Variable())
+            {
+                return Analyze_Member_Path(names, __Types.From_Symbol(*head.symbols[0]), origin);
             }
         }
 
@@ -1591,7 +1706,7 @@ namespace vysionc
         for(Symbol* function : functions)
         {
             const nodes::FuncDecl* declaration = function->Function();
-            if(declaration && Accepts_Arity(*declaration, arguments.size()))
+            if(declaration && Accepts_Arity(declaration->params, arguments.size()))
             {
                 matching.push_back(function);
             }
@@ -1678,6 +1793,135 @@ namespace vysionc
         }
 
         result.is_rvalue = true;
+        return result;
+    }
+
+    // Picks the constructor of 'klass' for a new expression and reports a mismatch.
+    // Only the constructors declared by the class itself are considered: they are not inherited.
+    void Checker::Check_Constructor_Call(const Symbol& klass, const nodes::node& origin,
+                                         const std::vector<Expr_Result>& arguments)
+    {
+        std::vector<Symbol*> constructors;
+        if(klass.body)
+        {
+            constructors = klass.body->Find_Local("<constructor>");
+        }
+
+        if(constructors.empty())
+        {
+            // No declared constructor: only the implicit default constructor exists.
+            if(!arguments.empty())
+            {
+                Error(DiagnosticKind::INVALID_ARGUMENTS, &origin, klass.name,
+                      "'" + klass.name + "' não declara construtor e não aceita " +
+                      std::to_string(arguments.size()) + " argumento(s).");
+            }
+            return;
+        }
+
+        bool arity_matches = false;
+        for(const Symbol* constructor : constructors)
+        {
+            const auto& declaration = static_cast<const nodes::ConstructorDecl&>(*constructor->declaration);
+            if(!Accepts_Arity(declaration.params, arguments.size()))
+            {
+                continue;
+            }
+            arity_matches = true;
+
+            bool convertible = true;
+            for(std::size_t i = 0; i < arguments.size() && i < declaration.params.size(); ++i)
+            {
+                const auto& parameter = declaration.params[i];
+                if(!parameter || parameter->is_varg || !parameter->t)
+                {
+                    continue;
+                }
+                TypeInfo expected = __Types.From_Type(*parameter->t);
+                if(__Types.Convert(arguments[i].type, expected) == Conversion::Incompatible)
+                {
+                    convertible = false;
+                    break;
+                }
+            }
+            if(convertible)
+            {
+                return;   // this constructor accepts the arguments
+            }
+        }
+
+        if(!arity_matches)
+        {
+            Error(DiagnosticKind::INVALID_ARGUMENTS, &origin, klass.name,
+                  "Nenhum construtor de '" + klass.name + "' aceita " + std::to_string(arguments.size()) +
+                  " argumento(s).");
+        }
+        else
+        {
+            Error(DiagnosticKind::INVALID_ARGUMENTS, &origin, klass.name,
+                  "Nenhum construtor de '" + klass.name + "' aceita os tipos dos argumentos informados.");
+        }
+    }
+
+    // Resolves a dotted path whose first segment is a variable or 'this'.
+    // 'start' is the type of that first segment. Every later segment must be a member of the type before it.
+    Expr_Result Checker::Analyze_Member_Path(const std::vector<std::string>& names, const TypeInfo& start,
+                                             const nodes::node& origin)
+    {
+        Expr_Result result;
+        TypeInfo current = start;
+        std::vector<Symbol*> members;
+
+        for(std::size_t i = 1; i < names.size(); ++i)
+        {
+            if(current.is_unknown)
+            {
+                return result;   // unknown type: the cause is reported where the value was declared
+            }
+            if(!current.klass || current.arrays > 0)
+            {
+                Error(DiagnosticKind::UNDECLARED_MEMBER, &origin, names[i],
+                      "O tipo '" + __Types.To_String(current) + "' não possui membros.");
+                return result;
+            }
+
+            members = __Resolver.Find_Members(*current.klass, names[i]);
+            if(members.empty())
+            {
+                Error(DiagnosticKind::UNDECLARED_MEMBER, &origin, names[i],
+                      "O membro '" + names[i] + "' não existe em '" + current.klass->name + "'.");
+                return result;
+            }
+
+            Symbol* first = members[0];
+            if(first->access == LexerIds::PRIVATE && !Inside_Class(first->owner))
+            {
+                std::string owner_name = first->owner ? first->owner->name : current.klass->name;
+                Error(DiagnosticKind::INVALID_MODIFIER, &origin, names[i],
+                      "O membro '" + names[i] + "' é privado de '" + owner_name + "'.");
+            }
+
+            const bool is_variable = members.size() == 1 && first->Is_Variable();
+            if(i + 1 < names.size() && !is_variable)
+            {
+                // A method or an overload set cannot be the owner of a further member.
+                Error(DiagnosticKind::UNDECLARED_MEMBER, &origin, names[i],
+                      "'" + names[i] + "' não é um campo e não possui membros.");
+                return result;
+            }
+            current = is_variable ? __Types.From_Symbol(*first) : TypeInfo::Unknown();
+        }
+
+        result.symbols = members;
+        if(members.size() == 1)
+        {
+            result.type = __Types.From_Symbol(*members[0]);
+            result.is_rvalue = !members[0]->Is_Variable();
+        }
+        else
+        {
+            result.is_rvalue = true;
+        }
         return result;
     }
 

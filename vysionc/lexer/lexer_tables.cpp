@@ -160,8 +160,12 @@ namespace vysionc
         {"back", LexerIds::BACK, Format::KEYWORD},
 
         // Special values
+        // Boolean literals: the Vysion spelling (True/False) and the lowercase spelling used in regras.txt.
         {"True", LexerIds::TRUE, Format::KEYWORD},
         {"False", LexerIds::FALSE, Format::KEYWORD},
+        {"true", LexerIds::TRUE, Format::KEYWORD},
+        {"false", LexerIds::FALSE, Format::KEYWORD},
+        {"Null", LexerIds::NULL_LITERAL, Format::KEYWORD},
         {"default", LexerIds::DEFAULT, Format::KEYWORD},
 
         // Built-in identifiers

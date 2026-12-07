@@ -23,10 +23,11 @@ namespace vysionc
             return key;
         }
 
-        std::string Signature_Of(const nodes::FuncDecl& function)
+        // Signature of a parameter list. Shared by functions and constructors.
+        std::string Signature_Of(const std::vector<std::unique_ptr<nodes::item>>& params)
         {
             std::string signature;
-            for(const auto& parameter : function.params)
+            for(const auto& parameter : params)
             {
                 if(!parameter)
                 {
@@ -354,7 +355,7 @@ namespace vysionc
         symbol->kind = vysionc::AstIds::FUNC_DECL;
         symbol->declaration = &function;
         symbol->type = function.return_type.get();
-        symbol->signature = Signature_Of(function);
+        symbol->signature = Signature_Of(function.params);
         symbol->is_static = function.is_static;
         symbol->is_constant = Is_Constant_Declaration(function);
         symbol->owner = owner;
@@ -413,6 +414,29 @@ namespace vysionc
                                      class_symbol, class_member.access);
                     break;
 
+                case vysionc::AstIds::CONSTRUCTOR_DECL:
+                {
+                    // Constructors live in the class scope under an internal name that no identifier can use,
+                    // so they never collide with members. Overloads are told apart by signature.
+                    const auto& constructor = static_cast<const nodes::ConstructorDecl&>(inner);
+                    auto symbol = std::make_unique<Symbol>();
+                    symbol->name = "<constructor>";
+                    symbol->kind = vysionc::AstIds::CONSTRUCTOR_DECL;
+                    symbol->declaration = &constructor;
+                    symbol->signature = Signature_Of(constructor.params);
+                    symbol->owner = class_symbol;
+                    symbol->access = class_member.access;
+                    symbol->home = body;
+                    if(!body->Declare(std::move(symbol)))
+                    {
+                        // The internal name must not leak into the message: report it as a constructor.
+                        __Diagnostics.Report(Severity::Error, DiagnosticKind::DUPLICATE_DECLARATION, &constructor,
+                                             cls.name,
+                                             "A classe '" + cls.name + "' já declara um construtor com esta assinatura.");
+                    }
+                    break;
+                }
+
                 case vysionc::AstIds::FIELD_DECL:
                 case vysionc::AstIds::PROPERTY_DECL:
                 {
@@ -438,6 +462,8 @@ namespace vysionc
                     member_symbol->type = type;
                     member_symbol->owner = class_symbol;
                     member_symbol->access = class_member.access;
+                    member_symbol->is_static = inner.id == vysionc::AstIds::FIELD_DECL &&
+                                               static_cast<const nodes::FieldDecl&>(inner).is_static;
                     member_symbol->home = body;
                     Declare(*body, std::move(member_symbol), inner);
                     break;

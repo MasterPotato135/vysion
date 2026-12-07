@@ -110,6 +110,8 @@ namespace vysionc
             case DiagnosticKind::DUPLICATE_DECLARATION:       return "duplicate-declaration";
             case DiagnosticKind::TYPE_MISMATCH:               return "type-mismatch";
             case DiagnosticKind::NARROWING_CONVERSION:        return "narrowing-conversion";
+            case DiagnosticKind::CONSTANT_OUT_OF_RANGE:       return "constant-out-of-range";
+            case DiagnosticKind::INVALID_ARRAY_SIZE:          return "invalid-array-size";
             case DiagnosticKind::NOT_CALLABLE:                return "not-callable";
             case DiagnosticKind::INVALID_ARGUMENTS:           return "invalid-arguments";
             case DiagnosticKind::INVALID_ASSIGNMENT:          return "invalid-assignment";

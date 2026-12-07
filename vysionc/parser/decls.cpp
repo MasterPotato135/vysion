@@ -477,9 +477,14 @@ namespace vysionc
 
     bool ParserDecls::ClassMember(const Tokens& T, int cursor, int& endptr)
     {
-        //[ACCESS] MEMBER
+        //[static] [ACCESS] MEMBER   (static may also follow the access modifier, inside MEMBER)
         //^
         int pos = cursor;
+        // 'static' before the access modifier: static public int g;
+        if(ParserStatement::Is(T, pos, LexerIds::STATIC) && ParserStatement::IsAccess(T, pos + 1))
+        {
+            pos++;
+        }
         if(ParserStatement::IsAccess(T, pos))
         {
             pos++;
@@ -596,10 +601,17 @@ namespace vysionc
 
     bool ParserDecls::FieldDecl(const Tokens& T, int cursor, int& endptr)
     {
-        //[TYPE] [NAME] [= EXPR] ;
+        //[static] [TYPE] [NAME] [= EXPR] ;
         //^
+        // 'static' is a field modifier, like the one accepted by FunctionModifiers for functions.
+        int pos = cursor;
+        if(ParserStatement::Is(T, pos, LexerIds::STATIC))
+        {
+            pos++;
+        }
+
         int name_end = -1;
-        if(!ParserStatement::ParseTypedName(*this, T, cursor, name_end))
+        if(!ParserStatement::ParseTypedName(*this, T, pos, name_end))
         {
             return false;
         }

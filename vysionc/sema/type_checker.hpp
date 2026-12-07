@@ -76,6 +76,16 @@ namespace vysionc
     };
 
     const char* Operator_Name(LexerIds op);
+
+    // Width in bits of an integral primitive. Returns 0 for any other base type.
+    // Widths and signedness follow the backend layout (bytecode/layout.cpp).
+    int Integer_Bits(LexerIds base);
+
+    // True for the unsigned integral primitives: byte, ushort, uint, ulong.
+    bool Is_Unsigned_Integer(LexerIds base);
+
+    // True when the constant 'value' can be stored in the integral primitive 'base' without loss.
+    bool Integer_Fits(LexerIds base, int64_t value);
 }
 
 #endif
