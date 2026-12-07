@@ -19,7 +19,8 @@ namespace vysionc
 
                 for (size_t i = 0; i < count; ++i)
                 {
-                    table[i].is_syscall = i >= static_cast<size_t>(opcodes::sys_getcursor);
+                    table[i].is_syscall = i >= static_cast<size_t>(opcodes::sys_getcursor) &&
+                                          i <= static_cast<size_t>(opcodes::sys_console_isenabled);
                 }
 
                 auto set = [&table](std::initializer_list<opcodes> ops, std::initializer_list<K> kinds)
@@ -90,7 +91,8 @@ namespace vysionc
                 // Function pointers
                 set({opcodes::callr, opcodes::fnnull}, {R});
                 set({opcodes::callri}, {R, W});
-                set({opcodes::fnptr, opcodes::thread_create, opcodes::task_create}, {R, L});
+                set({opcodes::fnptr, opcodes::thread_create}, {R, L});
+                set({opcodes::task_create}, {R, L, W});
 
                 // Stack and function frame
                 set({opcodes::push, opcodes::pop, opcodes::get, opcodes::retr}, {R});
@@ -136,6 +138,12 @@ namespace vysionc
                 set({opcodes::atomic_store}, {A, R});
                 set({opcodes::atomic_add, opcodes::atomic_sub, opcodes::atomic_exchange}, {R, A, R});
                 set({opcodes::cas}, {R, A, R, R});
+                set({opcodes::localaddr, opcodes::async_arg}, {R, W});
+                set({opcodes::task_getarg}, {R, R, W});
+                set({opcodes::task_await}, {R, R});
+                set({opcodes::atomic_loadr}, {R, R});
+                set({opcodes::atomic_storer}, {R, R});
+                set({opcodes::atomic_addr, opcodes::atomic_subr}, {R, R, R});
 
                 return table;
             }

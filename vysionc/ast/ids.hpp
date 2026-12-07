@@ -59,6 +59,7 @@ namespace vysionc
         BREAK_STATEMENT,
         CONTINUE_STATEMENT,
         SYNC_STATEMENT,
+        LET_TUPLE_STATEMENT,
 
         // Compile-time constructs
         IF_INLINE_DECL,

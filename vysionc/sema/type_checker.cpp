@@ -70,6 +70,31 @@ namespace vysionc
         return type;
     }
 
+    TypeInfo TypeInfo::Atomic(const TypeInfo& inner)
+    {
+        TypeInfo type;
+        type.base = inner.base;
+        type.klass = inner.klass;
+        type.pointers = inner.pointers;
+        type.references = inner.references;
+        type.arrays = inner.arrays;
+        type.is_const = inner.is_const;
+        type.is_unknown = false;
+        type.is_atomic = true;
+        type.atomic_value = std::make_shared<TypeInfo>(inner);
+        return type;
+    }
+
+    TypeInfo TypeInfo::Tuple(const std::vector<TypeInfo>& items)
+    {
+        TypeInfo type;
+        type.base = LexerIds::TUPLE;
+        type.is_unknown = false;
+        type.is_tuple = true;
+        type.tuple_items = items;
+        return type;
+    }
+
     TypeInfo TypeInfo::Primitive(LexerIds base)
     {
         TypeInfo type;
@@ -101,7 +126,7 @@ namespace vysionc
 
     bool TypeInfo::Is_Integral() const
     {
-        if(is_unknown || is_null || klass || pointers != 0 || arrays != 0)
+        if(is_unknown || is_null || klass || is_atomic || is_tuple || pointers != 0 || arrays != 0)
         {
             return false;
         }
@@ -124,7 +149,7 @@ namespace vysionc
 
     bool TypeInfo::Is_Floating() const
     {
-        if(is_unknown || is_null || klass || pointers != 0 || arrays != 0)
+        if(is_unknown || is_null || klass || is_atomic || is_tuple || pointers != 0 || arrays != 0)
         {
             return false;
         }
@@ -138,12 +163,14 @@ namespace vysionc
 
     bool TypeInfo::Is_Boolean() const
     {
-        return !is_unknown && !is_null && !klass && pointers == 0 && arrays == 0 && base == LexerIds::BOOLEAN;
+        return !is_unknown && !is_null && !klass && !is_atomic && !is_tuple &&
+               pointers == 0 && arrays == 0 && base == LexerIds::BOOLEAN;
     }
 
     bool TypeInfo::Is_Void() const
     {
-        return !is_unknown && !is_null && !klass && pointers == 0 && arrays == 0 && base == LexerIds::VOID;
+        return !is_unknown && !is_null && !klass && !is_atomic && !is_tuple &&
+               pointers == 0 && arrays == 0 && base == LexerIds::VOID;
     }
 
     bool TypeInfo::Same_As(const TypeInfo& other) const
@@ -155,6 +182,26 @@ namespace vysionc
         if(is_promise && (!promised || !other.promised || !promised->Same_As(*other.promised)))
         {
             return false;
+        }
+        if(is_atomic != other.is_atomic)
+        {
+            return false;
+        }
+        if(is_atomic && (!atomic_value || !other.atomic_value ||
+                         !atomic_value->Same_As(*other.atomic_value)))
+        {
+            return false;
+        }
+        if(is_tuple != other.is_tuple || tuple_items.size() != other.tuple_items.size())
+        {
+            return false;
+        }
+        for(std::size_t i = 0; i < tuple_items.size(); ++i)
+        {
+            if(!tuple_items[i].Same_As(other.tuple_items[i]))
+            {
+                return false;
+            }
         }
         return base == other.base && klass == other.klass &&
                pointers == other.pointers && arrays == other.arrays;
@@ -169,6 +216,15 @@ namespace vysionc
         TypeInfo result;
         if(type.name)
         {
+            if(type.name->Names.size() == 1 && type.name->Names[0] == "atomic")
+            {
+                if(type.args.size() != 1 || !type.args[0])
+                {
+                    return TypeInfo::Unknown();
+                }
+                TypeInfo inner = From_Type(*type.args[0]);
+                return inner.Is_Integral() ? TypeInfo::Atomic(inner) : TypeInfo::Unknown();
+            }
             const Symbol* klass = __Resolver.Find_Type(type.name->Names, __Resolver.Current());
             if(!klass)
             {
@@ -189,7 +245,25 @@ namespace vysionc
             }
             result = TypeInfo::Promise(inner);
         }
-        else if(type.base != LexerIds::UNKNOWN && type.base != LexerIds::AUTO && type.base != LexerIds::TUPLE)
+        else if(type.base == LexerIds::TUPLE)
+        {
+            std::vector<TypeInfo> items;
+            for(const auto& argument : type.args)
+            {
+                if(!argument)
+                {
+                    return TypeInfo::Unknown();
+                }
+                TypeInfo item = From_Type(*argument);
+                if(item.is_unknown)
+                {
+                    return TypeInfo::Unknown();
+                }
+                items.push_back(item);
+            }
+            result = TypeInfo::Tuple(items);
+        }
+        else if(type.base != LexerIds::UNKNOWN && type.base != LexerIds::AUTO)
         {
             result = TypeInfo::Primitive(type.base);
         }
@@ -384,6 +458,23 @@ namespace vysionc
         if(type.is_promise && type.promised)
         {
             return "promise<" + To_String(*type.promised) + ">";
+        }
+        if(type.is_atomic && type.atomic_value)
+        {
+            return "atomic<" + To_String(*type.atomic_value) + ">";
+        }
+        if(type.is_tuple)
+        {
+            std::string text = "tuple<";
+            for(std::size_t i = 0; i < type.tuple_items.size(); ++i)
+            {
+                if(i != 0)
+                {
+                    text += ", ";
+                }
+                text += To_String(type.tuple_items[i]);
+            }
+            return text + ">";
         }
 
         std::string text = type.klass ? type.klass->name : Primitive_Name(type.base);

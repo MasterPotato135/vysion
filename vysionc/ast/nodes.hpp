@@ -288,6 +288,16 @@ namespace vysionc
             std::unique_ptr<node> value;
         };
 
+        struct LetTupleStatement : Statement
+        {
+            LetTupleStatement();
+            ~LetTupleStatement();
+
+            std::vector<std::string> names;
+            mutable std::vector<std::unique_ptr<Type>> types;
+            std::unique_ptr<Expr> value;
+        };
+
         struct Block : Statement
         {
             Block();

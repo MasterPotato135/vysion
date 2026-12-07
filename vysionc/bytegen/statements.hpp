@@ -26,6 +26,7 @@ namespace vysionc
             bool Emit_Return(const nodes::ReturnStatement& statement);
             bool Emit_Jump(bool is_break, const nodes::node& origin);
             bool Emit_Local(const nodes::VarDecl& variable);
+            bool Emit_Let_Tuple(const nodes::LetTupleStatement& statement);
             bool Emit_Expression(const nodes::node& value);
             bool Branch_If_False(const nodes::Expr& condition, LabelId target);
 

@@ -83,6 +83,8 @@ namespace vysionc
                 constexpr Encoding kTest{0x85, 0x84};
                 constexpr Encoding kMovStore{0x89, 0x88};
                 constexpr Encoding kMovRegReg{0x89, 0x88};
+                constexpr Encoding kXchg{0x87, 0x86};
+                constexpr Encoding kXadd{0x0FC1, 0x0FC0};
 
                 // r, r/m forms (ModRM.reg is the destination).
                 constexpr Encoding kMovLoad{0x8B, 0x8A};

@@ -96,12 +96,14 @@ namespace vysionc
 
                 bool Is_Task_Operation(opcodes op)
                 {
-                    return op == opcodes::task_create || op == opcodes::task_start || op == opcodes::await;
+                    return op == opcodes::task_create || op == opcodes::task_start ||
+                           op == opcodes::await || op == opcodes::task_await;
                 }
 
                 bool Is_System(opcodes op)
                 {
-                    return static_cast<uint16_t>(op) >= static_cast<uint16_t>(opcodes::sys_getcursor);
+                    return static_cast<uint16_t>(op) >= static_cast<uint16_t>(opcodes::sys_getcursor) &&
+                           static_cast<uint16_t>(op) <= static_cast<uint16_t>(opcodes::sys_console_isenabled);
                 }
 
                 bool Is_Native(opcodes op)
@@ -124,6 +126,13 @@ namespace vysionc
                         case opcodes::leave:
                         case opcodes::ret:
                         case opcodes::async_ret:
+                        case opcodes::localaddr:
+                        case opcodes::async_arg:
+                        case opcodes::task_getarg:
+                        case opcodes::atomic_loadr:
+                        case opcodes::atomic_storer:
+                        case opcodes::atomic_addr:
+                        case opcodes::atomic_subr:
                         case opcodes::arg:
                         case opcodes::call:
                         case opcodes::jmp:
@@ -428,11 +437,15 @@ namespace vysionc
                 uint32_t local_labels = 0;
                 for (const Instruction& inst : __Instructions)
                 {
-                    if (inst.op == opcodes::task_create || inst.op == opcodes::task_start)
+                    if (inst.op == opcodes::task_create)
+                    {
+                        local_labels += 2;
+                    }
+                    else if (inst.op == opcodes::task_start)
                     {
                         ++local_labels;
                     }
-                    else if (inst.op == opcodes::await)
+                    else if (inst.op == opcodes::await || inst.op == opcodes::task_await)
                     {
                         local_labels += 2;
                     }
@@ -566,6 +579,64 @@ namespace vysionc
 
                     case opcodes::await:
                         return Emit_Await(index, ops);
+
+                    case opcodes::localaddr:
+                        __As.Op_Rbp(encoding::kLea, 8, Native(ops[0].reg), false, Local(ops[1].value));
+                        return true;
+
+                    case opcodes::async_arg:
+                    {
+                        Mov(Gpr::R10, Gpr::Rcx);
+                        __As.Arith_Imm(extension::kAdd, Gpr::R10,
+                                       16 + 8 * static_cast<int32_t>(ops[1].value));
+                        uint32_t size = bytegen::Bytes_Of(ops[0].reg);
+                        __As.Op_Base(encoding::kMovLoad, size, Native(ops[0].reg), Gpr::R10);
+                        return true;
+                    }
+
+                    case opcodes::task_getarg:
+                    {
+                        Mov(Gpr::R10, Native(ops[1].reg));
+                        __As.Arith_Imm(extension::kAdd, Gpr::R10,
+                                       16 + 8 * static_cast<int32_t>(ops[2].value));
+                        __As.Op_Base(encoding::kMovLoad, 8, Native(ops[0].reg), Gpr::R10);
+                        return true;
+                    }
+
+                    case opcodes::task_await:
+                        return Emit_Task_Await(index, ops);
+
+                    case opcodes::atomic_loadr:
+                    {
+                        uint32_t size = bytegen::Bytes_Of(ops[0].reg);
+                        __As.Op_Base(encoding::kMovLoad, size, Native(ops[0].reg), Native(ops[1].reg));
+                        return true;
+                    }
+
+                    case opcodes::atomic_storer:
+                    {
+                        uint32_t size = bytegen::Bytes_Of(ops[1].reg);
+                        __As.Op_Base(encoding::kXchg, size, Native(ops[1].reg), Native(ops[0].reg));
+                        return true;
+                    }
+
+                    case opcodes::atomic_addr:
+                    case opcodes::atomic_subr:
+                    {
+                        uint32_t size = bytegen::Bytes_Of(ops[0].reg);
+                        Gpr result = Native(ops[0].reg);
+                        Gpr value = Native(ops[2].reg);
+                        if (result != value)
+                        {
+                            __As.Op_Reg(encoding::kMovRegReg, size, value, result, size == 1);
+                        }
+                        if (inst.op == opcodes::atomic_subr)
+                        {
+                            __As.Op_Ext(encoding::kGroupUnary, size, extension::kNeg, result, size == 1);
+                        }
+                        __As.Lock_Op_Base(encoding::kXadd, size, result, Native(ops[1].reg));
+                        return true;
+                    }
 
                     case opcodes::arg:
                         return Emit_Argument(ops[0].reg, ops[1].value);
@@ -811,9 +882,35 @@ namespace vysionc
 
             bool Lowering::Emit_Task_Create(uint32_t index, const std::vector<DecodedOperand>& operands)
             {
+                uint32_t count = static_cast<uint32_t>(operands[2].value);
+                uint32_t allocation_size = 16 + count * 8;
+                __As.Push(Gpr::R12);
+                __Depth += 8;
+
+                __As.Mov_Imm(Gpr::Rcx, 8, allocation_size);
+                SystemCall allocate{"msvcrt.dll", "malloc", 1};
+                Call_Import(__Environment.imports.Add(allocate));
+                Emit_Abort_If_Zero(Gpr::Rax, index);
+                Mov(Gpr::R12, Gpr::Rax);
+
+                Mov(Gpr::R10, Gpr::R12);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
+                __As.Mov_Imm(Gpr::R11, 4, count);
+                __As.Op_Base(encoding::kMovStore, 4, Gpr::R11, Gpr::R10);
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    Mov(Gpr::R10, Gpr::Rsp);
+                    __As.Arith_Imm(extension::kAdd, Gpr::R10,
+                                   static_cast<int32_t>(8 + 8 * (count - 1 - i)));
+                    __As.Op_Base(encoding::kMovLoad, 8, Gpr::R11, Gpr::R10);
+                    Mov(Gpr::R10, Gpr::R12);
+                    __As.Arith_Imm(extension::kAdd, Gpr::R10, static_cast<int32_t>(16 + 8 * i));
+                    __As.Op_Base(encoding::kMovStore, 8, Gpr::R11, Gpr::R10);
+                }
+
                 __As.Mov_Imm(Gpr::Rcx, 8, 0);
                 __As.Mov_Imm(Gpr::Rdx, 8, 0);
-                __As.Mov_Imm(Gpr::R9, 8, 0);
+                Mov(Gpr::R9, Gpr::R12);
 
                 Reference function;
                 function.kind = ReferenceKind::CodeLabel;
@@ -832,22 +929,63 @@ namespace vysionc
                 SystemCall create_thread{"msvcrt.dll", "_beginthreadex", 6};
                 Call_Import_Reserved(__Environment.imports.Add(create_thread), reserve);
                 Emit_Abort_If_Zero(Gpr::Rax, index);
-                Mov(Native(operands[0].reg), Gpr::Rax);
+                Mov(Gpr::R10, Gpr::R12);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::Rax, Gpr::R10);
+                Mov(Native(operands[0].reg), Gpr::R12);
+                __As.Pop(Gpr::R12);
+                __Depth -= 8;
                 return true;
             }
 
             bool Lowering::Emit_Task_Start(uint32_t index, const std::vector<DecodedOperand>& operands)
             {
-                Gpr handle = Native(operands[0].reg);
-                __As.Push(handle);
+                Gpr task = Native(operands[0].reg);
+                __As.Push(task);
                 __Depth += 8;
-                __As.Op_Base(encoding::kMovLoad, 8, Gpr::Rcx, Gpr::Rsp);
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::R10, Gpr::Rsp);
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::Rcx, Gpr::R10);
 
                 SystemCall resume_thread{"kernel32.dll", "ResumeThread", 1};
                 Call_Import(__Environment.imports.Add(resume_thread));
                 Emit_Abort_If_Equal(Gpr::Rax, -1, index);
 
-                __As.Pop(handle);
+                __As.Pop(task);
+                __Depth -= 8;
+                return true;
+            }
+
+            bool Lowering::Emit_Task_Await(uint32_t index, const std::vector<DecodedOperand>& operands)
+            {
+                Gpr task = Native(operands[0].reg);
+                Gpr result = Native(operands[1].reg);
+                __As.Push(Gpr::R12);
+                __Depth += 8;
+                Mov(Gpr::R12, task);
+
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::Rcx, Gpr::R12);
+                __As.Mov_Imm(Gpr::Rdx, 4, -1);
+                SystemCall wait_for_single_object{"kernel32.dll", "WaitForSingleObject", 2};
+                Call_Import(__Environment.imports.Add(wait_for_single_object));
+                Emit_Abort_If_Equal(Gpr::Rax, -1, index);
+
+                __As.Mov_Imm(Gpr::R10, 8, 0);
+                __As.Push(Gpr::R10);
+                __Depth += 8;
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::Rcx, Gpr::R12);
+                Mov(Gpr::Rdx, Gpr::Rsp);
+                SystemCall get_exit_code{"kernel32.dll", "GetExitCodeThread", 2};
+                Call_Import(__Environment.imports.Add(get_exit_code));
+                Emit_Abort_If_Zero(Gpr::Rax, index);
+
+                uint32_t size = bytegen::Bytes_Of(operands[1].reg);
+                if (size != 0)
+                {
+                    __As.Op_Base(encoding::kMovLoad, size, result, Gpr::Rsp);
+                }
+                __As.Arith_Imm(extension::kAdd, Gpr::Rsp, 8);
+                __Depth -= 8;
+                Mov(task, Gpr::R12);
+                __As.Pop(Gpr::R12);
                 __Depth -= 8;
                 return true;
             }

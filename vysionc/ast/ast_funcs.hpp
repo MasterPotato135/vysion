@@ -90,6 +90,7 @@ namespace vysionc
 
         // Statements
         std::unique_ptr<nodes::node> Transform_Statement();
+        std::unique_ptr<nodes::node> Transform_LetTupleStatement();
         std::unique_ptr<nodes::node> Transform_Block();
         std::unique_ptr<nodes::node> Transform_IfStatement();
         std::unique_ptr<nodes::node> Transform_IfConstStatement();

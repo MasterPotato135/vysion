@@ -55,6 +55,10 @@ namespace vysionc
             {
                 return Emit_Return(*ret);
             }
+            if (const auto* tuple = dynamic_cast<const nodes::LetTupleStatement*>(&statement))
+            {
+                return Emit_Let_Tuple(*tuple);
+            }
             if (dynamic_cast<const nodes::BreakStatement*>(&statement))
             {
                 return Emit_Jump(true, statement);
@@ -333,7 +337,49 @@ namespace vysionc
             {
                 return false;
             }
+            if (LocalVariable* local = __Fn.Locals().Find(variable.name);
+                local != nullptr && local->type.is_promise && value->type.is_promise)
+            {
+                local->type = value->type;
+            }
             bool ok = __Expr.Store_Variable(variable.name, *value, variable);
+            __Expr.Release(*value);
+            return ok;
+        }
+
+        bool StatementGen::Emit_Let_Tuple(const nodes::LetTupleStatement& statement)
+        {
+            if (!statement.value)
+            {
+                __Fn.Ctx().Error("let de tupla sem inicializador");
+                return false;
+            }
+            std::optional<Value> value = __Expr.Generate(*statement.value);
+            if (!value)
+            {
+                return false;
+            }
+            if (!value->type.is_tuple || value->items.size() != statement.names.size())
+            {
+                __Expr.Release(*value);
+                __Fn.Ctx().Error("let exige uma tupla com a mesma quantidade de itens");
+                return false;
+            }
+
+            bool ok = true;
+            for (std::size_t i = 0; i < statement.names.size(); ++i)
+            {
+                Value& item = value->items[i];
+                TypeInfo type = item.type;
+                TypeLayout layout = item.layout;
+                uint32_t offset = __Fn.Frame().Allocate(layout.size, layout.align);
+                __Fn.Locals().Declare(statement.names[i], offset, layout, type);
+                if (!__Expr.Store_Variable(statement.names[i], item, statement))
+                {
+                    ok = false;
+                }
+                __Expr.Release(item);
+            }
             __Expr.Release(*value);
             return ok;
         }

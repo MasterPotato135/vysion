@@ -53,6 +53,7 @@ namespace vysionc
             uint32_t frame_offset = 0;
             TypeLayout layout;
             TypeInfo type;
+            bool is_reference = false;
         };
 
         // Stack of block scopes. Lookup goes from the innermost scope outward.

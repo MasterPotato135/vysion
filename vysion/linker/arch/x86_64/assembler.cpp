@@ -139,6 +139,12 @@ namespace vysionc
                 }
             }
 
+            void Assembler::Lock_Op_Base(Encoding encoding, uint32_t size, Gpr reg, Gpr base)
+            {
+                Byte(0xF0);
+                Op_Base(encoding, size, reg, base);
+            }
+
             void Assembler::Op_Rip(Encoding encoding, uint32_t size, Gpr reg, bool byte_regs, const Reference& target)
             {
                 Prefix(size, Index(reg), 0, byte_regs || size == 1);

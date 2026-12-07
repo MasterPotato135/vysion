@@ -4,6 +4,7 @@
 #include <sema/resolver.hpp>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vysionc
 {
@@ -23,12 +24,21 @@ namespace vysionc
         // promise<T>: the awaited type T is kept in 'promised'.
         bool is_promise = false;
         std::shared_ptr<TypeInfo> promised;
+        bool is_atomic = false;
+        std::shared_ptr<TypeInfo> atomic_value;
+        bool is_tuple = false;
+        std::vector<TypeInfo> tuple_items;
+        std::vector<TypeInfo> async_mut_items;
+        std::vector<uint32_t> async_mut_indices;
+        bool async_result_void = false;
 
         static TypeInfo Unknown();
         static TypeInfo Primitive(LexerIds base);
         static TypeInfo Class(const Symbol* klass);
         static TypeInfo Null();
         static TypeInfo Promise(const TypeInfo& inner);
+        static TypeInfo Atomic(const TypeInfo& inner);
+        static TypeInfo Tuple(const std::vector<TypeInfo>& items);
 
         bool Is_Pointer() const;
         bool Is_Integral() const;

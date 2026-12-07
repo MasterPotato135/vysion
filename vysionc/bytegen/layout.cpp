@@ -68,6 +68,16 @@ namespace vysionc
             {
                 return Pointer_Layout();
             }
+            if (type.is_atomic && type.atomic_value)
+            {
+                return Layout_Of(*type.atomic_value);
+            }
+            if (type.is_tuple)
+            {
+                TypeLayout aggregate;
+                aggregate.klass = ValueClass::Aggregate;
+                return aggregate;
+            }
             // References, arrays and class instances are 64-bit pointers.
             if (type.is_null || type.pointers > 0 || type.references > 0 || type.arrays > 0 || type.klass != nullptr)
             {

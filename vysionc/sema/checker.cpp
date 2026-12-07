@@ -355,16 +355,29 @@ namespace vysionc
             return;
         }
 
-        if(type->name && !__Resolver.Find_Type(type->name->Names, __Resolver.Current()))
+        bool atomic_type = type->name && type->name->Names.size() == 1 &&
+                           type->name->Names[0] == "atomic";
+        if(type->name && !atomic_type && !__Resolver.Find_Type(type->name->Names, __Resolver.Current()))
         {
             std::string name = Resolver::Join(type->name->Names);
             Error(DiagnosticKind::UNDECLARED_IDENTIFIER, &origin, name,
                   "O tipo '" + name + "' não foi declarado.");
         }
 
+        if(atomic_type && type->args.size() != 1)
+        {
+            Error(DiagnosticKind::TYPE_MISMATCH, &origin, "atomic",
+                  "atomic<T> exige exatamente um tipo inteiro como argumento.");
+        }
         for(const auto& argument : type->args)
         {
             Check_Type(argument.get(), origin);
+        }
+        if(atomic_type && type->args.size() == 1 && type->args[0] &&
+           !__Types.From_Type(*type->args[0]).Is_Integral())
+        {
+            Error(DiagnosticKind::TYPE_MISMATCH, &origin, "atomic",
+                  "atomic<T> aceita somente tipos inteiros.");
         }
     }
 
@@ -407,6 +420,38 @@ namespace vysionc
                 else
                 {
                     Analyze_Expression(expression.value.get());
+                }
+                break;
+            }
+
+            case vysionc::AstIds::LET_TUPLE_STATEMENT:
+            {
+                const auto& binding = static_cast<const nodes::LetTupleStatement&>(statement);
+                Expr_Result value = Analyze_Expression(binding.value.get());
+                if(!value.type.is_tuple || value.type.tuple_items.size() != binding.names.size())
+                {
+                    Error(DiagnosticKind::TYPE_MISMATCH, &statement, "let",
+                          "a quantidade de nomes em let deve corresponder aos itens da tupla.");
+                    break;
+                }
+                binding.types.clear();
+                for(std::size_t i = 0; i < binding.names.size(); ++i)
+                {
+                    const TypeInfo& item = value.type.tuple_items[i];
+                    if(item.is_unknown || item.is_atomic || item.is_tuple || item.is_promise ||
+                       item.klass || item.pointers > 0 || item.arrays > 0)
+                    {
+                        Error(DiagnosticKind::TYPE_MISMATCH, &statement, binding.names[i],
+                              "let com tupla neste backend exige itens inteiros escalares.");
+                        binding.types.push_back(nullptr);
+                        continue;
+                    }
+                    auto type = std::make_unique<nodes::Type>();
+                    type->id = vysionc::AstIds::TYPE;
+                    type->base = item.base;
+                    binding.types.push_back(std::move(type));
+                    __Resolver.Declare_Local(binding.names[i], vysionc::AstIds::VAR_DECL, statement,
+                                             binding.types.back().get());
                 }
                 break;
             }
@@ -986,7 +1031,9 @@ namespace vysionc
     void Checker::Check_Assignable(const TypeInfo& from, const TypeInfo& to, const nodes::node& origin,
                                    const std::string& element)
     {
-        switch(__Types.Convert(from, to))
+        TypeInfo actual = from.is_atomic && from.atomic_value ? *from.atomic_value : from;
+        TypeInfo expected = to.is_atomic && to.atomic_value ? *to.atomic_value : to;
+        switch(__Types.Convert(actual, expected))
         {
             case Conversion::Narrowing:
                 __Diagnostics.Report(Severity::Warning, DiagnosticKind::NARROWING_CONVERSION, &origin, element,
@@ -1152,7 +1199,21 @@ namespace vysionc
                 Expr_Result operand = Analyze_Expression(await_expr.operand.get());
                 if(operand.type.is_promise && operand.type.promised)
                 {
-                    result.type = *operand.type.promised;
+                    if(!operand.type.async_mut_items.empty())
+                    {
+                        std::vector<TypeInfo> items;
+                        if(!operand.type.async_result_void)
+                        {
+                            items.push_back(*operand.type.promised);
+                        }
+                        items.insert(items.end(), operand.type.async_mut_items.begin(),
+                                     operand.type.async_mut_items.end());
+                        result.type = TypeInfo::Tuple(items);
+                    }
+                    else
+                    {
+                        result.type = *operand.type.promised;
+                    }
                 }
                 else if(!operand.type.is_unknown)
                 {
@@ -1208,6 +1269,24 @@ namespace vysionc
             }
         }
 
+        if(names.size() == 2 &&
+           (names[1] == "load" || names[1] == "store" ||
+            names[1] == "fetch_add" || names[1] == "fetch_sub"))
+        {
+            Lookup receiver = __Resolver.Find(names[0], __Resolver.Current());
+            if(receiver.symbols.size() == 1 && receiver.symbols[0]->Is_Variable())
+            {
+                TypeInfo type = __Types.From_Symbol(*receiver.symbols[0]);
+                if(type.is_atomic)
+                {
+                    result.type = type;
+                    result.atomic_method = names[1];
+                    result.is_rvalue = true;
+                    return result;
+                }
+            }
+        }
+
         if(names.size() == 1)
         {
             Lookup found = __Resolver.Find(names[0], __Resolver.Current());
@@ -1244,6 +1323,29 @@ namespace vysionc
         if(symbols.size() == 1)
         {
             result.type = __Types.From_Symbol(*symbols[0]);
+            if(symbols[0]->declaration &&
+               symbols[0]->declaration->id == vysionc::AstIds::VAR_DECL)
+            {
+                const auto& variable = static_cast<const nodes::VarDecl&>(*symbols[0]->declaration);
+                if(variable.init && (result.type.is_unknown || result.type.is_promise) &&
+                   __Resolving_Initializer_Types.insert(symbols[0]).second)
+                {
+                    Expr_Result initializer = Analyze_Expression(variable.init.get());
+                    __Resolving_Initializer_Types.erase(symbols[0]);
+                    if(result.type.is_unknown)
+                    {
+                        result.type = initializer.type;
+                    }
+                    else if(result.type.is_promise && initializer.type.is_promise &&
+                            result.type.promised && initializer.type.promised &&
+                            result.type.promised->Same_As(*initializer.type.promised))
+                    {
+                        result.type.async_mut_items = initializer.type.async_mut_items;
+                        result.type.async_mut_indices = initializer.type.async_mut_indices;
+                        result.type.async_result_void = initializer.type.async_result_void;
+                    }
+                }
+            }
         }
         result.is_rvalue = !std::any_of(symbols.begin(), symbols.end(), [](const Symbol* symbol) {
             return symbol->Is_Variable();
@@ -1399,6 +1501,26 @@ namespace vysionc
                                       const std::vector<Expr_Result>& arguments)
     {
         Expr_Result result;
+        if(callee.type.is_atomic && callee.type.atomic_value && !callee.atomic_method.empty())
+        {
+            TypeInfo inner = *callee.type.atomic_value;
+            bool valid_method = callee.atomic_method == "load" || callee.atomic_method == "store" ||
+                                callee.atomic_method == "fetch_add" || callee.atomic_method == "fetch_sub";
+            std::size_t expected = callee.atomic_method == "load" ? 0 : 1;
+            if(!valid_method || arguments.size() != expected)
+            {
+                Error(DiagnosticKind::INVALID_ARGUMENTS, &call, callee.atomic_method,
+                      "método atomic<T> inexistente ou com quantidade de argumentos inválida.");
+                return result;
+            }
+            if(expected == 1)
+            {
+                Check_Assignable(arguments[0].type, inner, *call.args[0], callee.atomic_method);
+            }
+            result.type = callee.atomic_method == "store" ? TypeInfo::Primitive(LexerIds::VOID) : inner;
+            result.is_rvalue = true;
+            return result;
+        }
         if(callee.symbols.empty())
         {
             return result;   // callee desconhecido: a causa já foi reportada
@@ -1486,6 +1608,8 @@ namespace vysionc
         if(matching.size() == 1)
         {
             const nodes::FuncDecl* declaration = matching[0]->Function();
+            const nodes::FuncDecl* callee_declaration = declaration;
+            const bool is_async = callee_declaration != nullptr && callee_declaration->is_async;
             std::size_t count = std::min(declaration->params.size(), arguments.size());
             for(std::size_t i = 0; i < count; ++i)
             {
@@ -1496,13 +1620,23 @@ namespace vysionc
                 }
                 if(i < call.args.size() && call.args[i])
                 {
-                    Check_Assignable(arguments[i].type, __Types.From_Type(*parameter->t), *call.args[i],
-                                     parameter->name);
+                    TypeInfo parameter_type = __Types.From_Type(*parameter->t);
+                    if(is_async && parameter->is_mut)
+                    {
+                        if(!parameter_type.is_atomic || !arguments[i].type.is_atomic ||
+                           !parameter_type.Same_As(arguments[i].type) || arguments[i].is_rvalue)
+                        {
+                            Error(DiagnosticKind::TYPE_MISMATCH, call.args[i].get(), parameter->name,
+                                  "argumento de parâmetro mut async deve ser uma variável atomic<T> compatível.");
+                        }
+                    }
+                    else
+                    {
+                        Check_Assignable(arguments[i].type, parameter_type, *call.args[i], parameter->name);
+                    }
                 }
             }
 
-            const nodes::FuncDecl* callee_declaration = matching[0]->Function();
-            const bool is_async = callee_declaration != nullptr && callee_declaration->is_async;
             if(matching[0]->type)
             {
                 result.type = __Types.From_Type(*matching[0]->type);
@@ -1516,6 +1650,30 @@ namespace vysionc
             if(is_async && !result.type.is_unknown)
             {
                 result.type = TypeInfo::Promise(result.type);
+                result.type.async_result_void = result.type.promised && result.type.promised->Is_Void();
+                for(std::size_t i = 0; i < callee_declaration->params.size(); ++i)
+                {
+                    const nodes::item& parameter = *callee_declaration->params[i];
+                    TypeInfo parameter_type = parameter.t ? __Types.From_Type(*parameter.t) : TypeInfo::Unknown();
+                    if(!parameter.is_mut)
+                    {
+                        continue;
+                    }
+                    if(!parameter_type.is_atomic || !parameter_type.atomic_value)
+                    {
+                        Error(DiagnosticKind::TYPE_MISMATCH, &call, parameter.name,
+                              "parâmetros mut de funções async devem usar atomic<T>.");
+                        continue;
+                    }
+                    if(!parameter_type.atomic_value->Is_Integral())
+                    {
+                        Error(DiagnosticKind::TYPE_MISMATCH, &call, parameter.name,
+                              "atomic<T> mut em async exige um tipo inteiro escalar.");
+                        continue;
+                    }
+                    result.type.async_mut_items.push_back(*parameter_type.atomic_value);
+                    result.type.async_mut_indices.push_back(static_cast<uint32_t>(i));
+                }
             }
         }
 
@@ -1526,6 +1684,13 @@ namespace vysionc
     Expr_Result Checker::Analyze_Member(const nodes::MemberExpr& member, const Expr_Result& object)
     {
         Expr_Result result;
+
+        if(object.type.is_atomic && object.type.atomic_value)
+        {
+            result.type = object.type;
+            result.atomic_method = member.name;
+            return result;
+        }
 
         const Symbol* klass = nullptr;
         if(object.symbols.size() == 1 && (object.symbols[0]->Is_Type() || object.symbols[0]->Is_Namespace()))

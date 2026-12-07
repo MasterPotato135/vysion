@@ -22,6 +22,8 @@ namespace vysionc
 {
     nodes::ExprStatement::ExprStatement() {}
     nodes::ExprStatement::~ExprStatement() {}
+    nodes::LetTupleStatement::LetTupleStatement() {}
+    nodes::LetTupleStatement::~LetTupleStatement() {}
 
     std::unique_ptr<nodes::node> Ast_func::Transform_Statement()
     {
@@ -70,6 +72,10 @@ namespace vysionc
         {
             return Transform_ContinueStatement();
         }
+        if(ParserStatement::IsWord(__tokens, __Cursor, "let"))
+        {
+            return Transform_LetTupleStatement();
+        }
 
         auto statement = std::make_unique<nodes::ExprStatement>();
         statement->id = vysionc::AstIds::STATEMENT;
@@ -81,6 +87,52 @@ namespace vysionc
 
         __Cursor = start;
         statement->value = Transform_Expression();
+        if(!statement->value || !Match_Token(LexerIds::SEMICOLON))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        return statement;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_LetTupleStatement()
+    {
+        int start = __Cursor;
+        if(!ParserStatement::IsWord(__tokens, __Cursor, "let"))
+        {
+            return nullptr;
+        }
+        Advance_Token();
+        if(!Match_Token(LexerIds::LEFT_PAREN))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+
+        auto statement = std::make_unique<nodes::LetTupleStatement>();
+        statement->id = vysionc::AstIds::LET_TUPLE_STATEMENT;
+        while(true)
+        {
+            if(!Check_Token(LexerIds::UNKNOWN))
+            {
+                __Cursor = start;
+                return nullptr;
+            }
+            statement->names.push_back(Current_Token().lex);
+            Advance_Token();
+            if(!Match_Token(LexerIds::COMMA))
+            {
+                break;
+            }
+        }
+
+        if(statement->names.empty() || !Match_Token(LexerIds::RIGHT_PAREN) ||
+           !Match_Token(LexerIds::OP_ASSIGN))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        statement->value = Node_Cast<nodes::Expr>(Transform_Expression());
         if(!statement->value || !Match_Token(LexerIds::SEMICOLON))
         {
             __Cursor = start;

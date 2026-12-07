@@ -7,6 +7,7 @@
 #include <sema/validator.hpp>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace vysionc
@@ -33,6 +34,7 @@ namespace vysionc
     {
         TypeInfo type;
         std::vector<Symbol*> symbols;   // entidades referenciadas (inclui sobrecargas)
+        std::string atomic_method;
         bool is_rvalue = false;         // true quando não pode ser alvo de atribuição
     };
 
@@ -66,6 +68,7 @@ namespace vysionc
         Global_Context __Global = Global_Context::None;
         std::vector<Function_Context> __Functions;
         std::vector<const Symbol*> __Classes;
+        std::unordered_set<const Symbol*> __Resolving_Initializer_Types;
         int __Non_Constant_Calls = 0;
 
         void Error(DiagnosticKind kind, const nodes::node* origin, const std::string& element,

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <sema/type_checker.hpp>
+#include <vector>
 
 namespace vysionc
 {
@@ -24,6 +25,7 @@ namespace vysionc
             TypeInfo type;
             TypeLayout layout;
             bool owned = false;
+            std::vector<Value> items;
         };
 
         // Evaluates an integer, char or bool literal used in initializer constants.
@@ -52,6 +54,7 @@ namespace vysionc
             void Release(Value& value);
 
             std::optional<Value> Load_Variable(const std::string& name, const nodes::node& origin);
+            std::optional<Value> Address_Variable(const std::string& name);
 
             // Stores to a local or global variable. The value is converted in place to the variable's type.
             bool Store_Variable(const std::string& name, Value& value, const nodes::node& origin);

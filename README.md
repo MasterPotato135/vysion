@@ -88,6 +88,21 @@ The compiler infrastructure, lexer, parser, and language design are under constr
 
 ## Async/await status
 
-The Windows x86-64 backend supports `async` functions with no parameters and `void` or integer results up to 32 bits. Calls start a native thread and return a `promise<T>` handle; `await` blocks until completion and reads the result. Promises can be awaited repeatedly; their thread handles currently remain open until process exit. Async syscalls, parameters, and wider or non-integer results are not supported yet and are reported during bytecode generation.
+The Windows x86-64 backend supports `async` functions with integer parameters up to 64 bits, pointer parameters, and `void` or integer results up to 32 bits. Calls start a native thread and return a `promise<T>` handle; `await` blocks until completion and reads the result. Async functions can take `mut atomic<T>` parameters, where `T` is an integer type. These atomics are shared with the caller while the task runs, and `await` returns a tuple containing the function result followed by the current value of each mutable atomic argument:
+
+```java
+public static async int increment(mut atomic<int> counter)
+{
+    return counter.fetch_add(1);
+}
+
+public static void main()
+{
+    atomic<int> counter = 0;
+    let (previous, current) = await increment(counter);
+}
+```
+
+For `async void` functions, the tuple contains only the mutable argument values. A promise without mutable arguments returns its ordinary result directly. Awaiting a promise again returns a fresh snapshot of its mutable arguments. The caller must keep each atomic argument alive until its task completes; this lifetime is not currently enforced by the compiler. Promise allocations and thread handles are not yet reclaimed and remain open until process exit. Async syscalls and wider or non-integer results are not supported.
 
 **The ultimate goal is simple: write once, compile to portable bytecode, and build natively for the target platform.**

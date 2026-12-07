@@ -409,30 +409,91 @@ namespace vysionc
                 return std::nullopt;
             }
 
-            Reg result_reg = result_layout.Is_Void()
-                                 ? Reg::None
-                                 : Register_For_Layout(result_layout, Column_Of(promise->reg));
-            if (!result_layout.Is_Void() && result_reg == Reg::None)
+            bool has_mut_args = !promise->type.async_mut_items.empty();
+            if (has_mut_args &&
+                promise->type.async_mut_indices.size() != promise->type.async_mut_items.size())
             {
-                __Fn.Ctx().Error("tipo de resultado de await sem registrador compatível");
+                __Fn.Ctx().Error("metadados inconsistentes dos argumentos mutáveis da promise");
                 Release(*promise);
                 return std::nullopt;
             }
 
-            __Fn.Emit().Emit(opcodes::await, {Operand::Register(promise->reg)});
-            if (result_layout.Is_Void())
+            std::optional<Value> result;
+            TypeInfo ignored_type = TypeInfo::Primitive(LexerIds::ULONG);
+            TypeLayout ignored_layout = Primitive_Layout(LexerIds::ULONG);
+            std::optional<Value> task_result = result_layout.Is_Void()
+                                                   ? Acquire_Value(ignored_type, ignored_layout)
+                                                   : Acquire_Value(result_type, result_layout);
+            if (!task_result)
             {
                 Release(*promise);
-                Value result;
-                result.type = result_type;
-                result.layout = result_layout;
-                return result;
+                __Fn.Ctx().Error("sem registrador para concluir await");
+                return std::nullopt;
             }
 
-            promise->type = result_type;
-            promise->layout = result_layout;
-            promise->reg = result_reg;
-            return promise;
+            __Fn.Emit().Emit(opcodes::task_await,
+                             {Operand::Register(promise->reg), Operand::Register(task_result->reg)});
+
+            if (!has_mut_args)
+            {
+                Release(*promise);
+                if (result_layout.Is_Void())
+                {
+                    Release(*task_result);
+                    Value none;
+                    none.type = result_type;
+                    none.layout = result_layout;
+                    return none;
+                }
+                task_result->type = result_type;
+                task_result->layout = result_layout;
+                return task_result;
+            }
+
+            Value tuple;
+            tuple.type = TypeInfo::Tuple({});
+            tuple.layout.klass = ValueClass::Aggregate;
+            if (!result_layout.Is_Void())
+            {
+                tuple.items.push_back(*task_result);
+            }
+            else
+            {
+                Release(*task_result);
+            }
+
+            for (std::size_t i = 0; i < promise->type.async_mut_items.size(); ++i)
+            {
+                TypeInfo item_type = promise->type.async_mut_items[i];
+                TypeLayout item_layout = Layout_Of(item_type);
+                std::optional<Value> address = Acquire_Value(TypeInfo::Primitive(LexerIds::VOID), Pointer_Layout());
+                if (!address)
+                {
+                    Release(*promise);
+                    Release(tuple);
+                    __Fn.Ctx().Error("sem registrador para ler argumento mutável após await");
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::task_getarg,
+                                 {Operand::Register(address->reg), Operand::Register(promise->reg),
+                                  Operand::Word(promise->type.async_mut_indices[i])});
+
+                address->reg = Register_For_Layout(item_layout, Column_Of(address->reg));
+                address->type = item_type;
+                address->layout = item_layout;
+                __Fn.Emit().Emit(opcodes::atomic_loadr,
+                                 {Operand::Register(address->reg), Operand::Register(address->reg)});
+                tuple.items.push_back(*address);
+            }
+
+            std::vector<TypeInfo> tuple_types;
+            for (const Value& item : tuple.items)
+            {
+                tuple_types.push_back(item.type);
+            }
+            tuple.type = TypeInfo::Tuple(tuple_types);
+            Release(*promise);
+            return tuple;
         }
 
         std::optional<Value> ExpressionGen::Immediate(int64_t value, const TypeInfo& type)
@@ -507,6 +568,11 @@ namespace vysionc
 
         void ExpressionGen::Release(Value& value)
         {
+            for (Value& item : value.items)
+            {
+                Release(item);
+            }
+            value.items.clear();
             if (value.owned)
             {
                 __Fn.Temps().Release(value.reg);
@@ -542,7 +608,31 @@ namespace vysionc
         {
             if (LocalVariable* local = __Fn.Locals().Find(name))
             {
-                std::optional<Value> value = Acquire_Value(local->type, local->layout);
+                TypeInfo value_type = local->type;
+                TypeLayout value_layout = local->layout;
+                if (local->type.is_atomic && local->type.atomic_value)
+                {
+                    value_type = *local->type.atomic_value;
+                    value_layout = Layout_Of(value_type);
+                    std::optional<Value> address = Address_Variable(name);
+                    if (!address)
+                    {
+                        return std::nullopt;
+                    }
+                    std::optional<Value> value = Acquire_Value(value_type, value_layout);
+                    if (!value)
+                    {
+                        Release(*address);
+                        return std::nullopt;
+                    }
+                    __Fn.Emit().Emit(opcodes::atomic_loadr,
+                                     {Operand::Register(value->reg), Operand::Register(address->reg)});
+                    Release(*address);
+                    value->type = local->type;
+                    return value;
+                }
+
+                std::optional<Value> value = Acquire_Value(value_type, value_layout);
                 if (!value)
                 {
                     return std::nullopt;
@@ -556,7 +646,28 @@ namespace vysionc
             const SymbolInfo* info = Find_Global(name, &symbol);
             if (info != nullptr)
             {
-                std::optional<Value> value = Acquire_Value(__Fn.Ctx().types.From_Symbol(*symbol), info->layout);
+                TypeInfo type = __Fn.Ctx().types.From_Symbol(*symbol);
+                if (type.is_atomic && type.atomic_value)
+                {
+                    std::optional<Value> address = Address_Variable(name);
+                    if (!address)
+                    {
+                        return std::nullopt;
+                    }
+                    TypeInfo inner = *type.atomic_value;
+                    TypeLayout layout = Layout_Of(inner);
+                    std::optional<Value> value = Acquire_Value(type, layout);
+                    if (!value)
+                    {
+                        Release(*address);
+                        return std::nullopt;
+                    }
+                    __Fn.Emit().Emit(opcodes::atomic_loadr,
+                                     {Operand::Register(value->reg), Operand::Register(address->reg)});
+                    Release(*address);
+                    return value;
+                }
+                std::optional<Value> value = Acquire_Value(type, info->layout);
                 if (!value)
                 {
                     return std::nullopt;
@@ -570,16 +681,78 @@ namespace vysionc
             return std::nullopt;
         }
 
+        std::optional<Value> ExpressionGen::Address_Variable(const std::string& name)
+        {
+            TypeInfo pointer_type = TypeInfo::Primitive(LexerIds::VOID);
+            pointer_type.pointers = 1;
+            TypeLayout layout = Pointer_Layout();
+            std::optional<Value> address = Acquire_Value(pointer_type, layout);
+            if (!address)
+            {
+                __Fn.Ctx().Error("sem registrador para endereço de argumento mutável: " + name);
+                return std::nullopt;
+            }
+
+            if (LocalVariable* local = __Fn.Locals().Find(name))
+            {
+                if (local->is_reference)
+                {
+                    __Fn.Emit().Emit(opcodes::loadlocal,
+                                     {Operand::Register(address->reg), Operand::Word(local->frame_offset)});
+                }
+                else
+                {
+                    __Fn.Emit().Emit(opcodes::localaddr,
+                                     {Operand::Register(address->reg), Operand::Word(local->frame_offset)});
+                }
+                return address;
+            }
+
+            const Symbol* symbol = nullptr;
+            const SymbolInfo* info = Find_Global(name, &symbol);
+            if (info != nullptr)
+            {
+                __Fn.Emit().Emit(opcodes::ldi,
+                                 {Operand::Register(address->reg),
+                                  Operand::Reference(SectionKind::Data, info->data_offset,
+                                                     OperandKind::Immediate)});
+                return address;
+            }
+
+            Release(*address);
+            __Fn.Ctx().Error("identificador não declarado: " + name);
+            return std::nullopt;
+        }
+
         bool ExpressionGen::Store_Variable(const std::string& name, Value& value, const nodes::node& /*origin*/)
         {
             if (LocalVariable* local = __Fn.Locals().Find(name))
             {
-                std::optional<Value> converted = Convert(value, local->layout);
+                TypeLayout target_layout = local->type.is_atomic && local->type.atomic_value
+                                               ? Layout_Of(*local->type.atomic_value)
+                                               : local->layout;
+                std::optional<Value> converted = Convert(value, target_layout);
                 if (!converted)
                 {
                     return false;
                 }
                 value = *converted;
+                if (local->type.is_atomic)
+                {
+                    std::optional<Value> address = Address_Variable(name);
+                    if (!address)
+                    {
+                        return false;
+                    }
+                    __Fn.Emit().Emit(opcodes::atomic_storer,
+                                     {Operand::Register(address->reg), Operand::Register(value.reg)});
+                    Release(*address);
+                    return true;
+                }
+                if (local->type.is_promise && value.type.is_promise)
+                {
+                    local->type = value.type;
+                }
                 __Fn.Emit().Emit(opcodes::storelocal,
                                  {Operand::Word(local->frame_offset), Operand::Register(value.reg)});
                 return true;
@@ -589,12 +762,28 @@ namespace vysionc
             const SymbolInfo* info = Find_Global(name, &symbol);
             if (info != nullptr)
             {
-                std::optional<Value> converted = Convert(value, info->layout);
+                TypeInfo type = __Fn.Ctx().types.From_Symbol(*symbol);
+                TypeLayout target_layout = type.is_atomic && type.atomic_value
+                                               ? Layout_Of(*type.atomic_value)
+                                               : info->layout;
+                std::optional<Value> converted = Convert(value, target_layout);
                 if (!converted)
                 {
                     return false;
                 }
                 value = *converted;
+                if (type.is_atomic)
+                {
+                    std::optional<Value> address = Address_Variable(name);
+                    if (!address)
+                    {
+                        return false;
+                    }
+                    __Fn.Emit().Emit(opcodes::atomic_storer,
+                                     {Operand::Register(address->reg), Operand::Register(value.reg)});
+                    Release(*address);
+                    return true;
+                }
                 __Fn.Emit().Emit(opcodes::wr, {Operand::Reference(SectionKind::Data, info->data_offset),
                                                Operand::Register(value.reg)});
                 return true;
@@ -1020,6 +1209,95 @@ namespace vysionc
             }
 
             const Context& ctx = __Fn.Ctx();
+            if (path.size() == 2)
+            {
+                TypeInfo receiver_type;
+                if (LocalVariable* local = __Fn.Locals().Find(path[0]))
+                {
+                    receiver_type = local->type;
+                }
+                else
+                {
+                    const Symbol* variable = nullptr;
+                    if (Find_Global(path[0], &variable) != nullptr)
+                    {
+                        receiver_type = ctx.types.From_Symbol(*variable);
+                    }
+                }
+
+                if (receiver_type.is_atomic && receiver_type.atomic_value)
+                {
+                    const std::string& method = path[1];
+                    TypeInfo inner = *receiver_type.atomic_value;
+                    TypeLayout layout = Layout_Of(inner);
+                    std::size_t expected = method == "load" ? 0 : 1;
+                    if ((method != "load" && method != "store" &&
+                         method != "fetch_add" && method != "fetch_sub") ||
+                        args.size() != expected)
+                    {
+                        __Fn.Ctx().Error("método atomic<T> inexistente ou com quantidade de argumentos inválida");
+                        return std::nullopt;
+                    }
+
+                    std::optional<Value> address = Address_Variable(path[0]);
+                    if (!address)
+                    {
+                        return std::nullopt;
+                    }
+                    if (method == "load")
+                    {
+                        std::optional<Value> value = Acquire_Value(inner, layout);
+                        if (!value)
+                        {
+                            Release(*address);
+                            return std::nullopt;
+                        }
+                        __Fn.Emit().Emit(opcodes::atomic_loadr,
+                                         {Operand::Register(value->reg), Operand::Register(address->reg)});
+                        Release(*address);
+                        return value;
+                    }
+
+                    std::optional<Value> argument = Generate(*args[0]);
+                    if (!argument)
+                    {
+                        Release(*address);
+                        return std::nullopt;
+                    }
+                    std::optional<Value> converted = Convert(*argument, layout);
+                    if (!converted)
+                    {
+                        Release(*address);
+                        return std::nullopt;
+                    }
+                    if (method == "store")
+                    {
+                        __Fn.Emit().Emit(opcodes::atomic_storer,
+                                         {Operand::Register(address->reg), Operand::Register(converted->reg)});
+                        Release(*address);
+                        Release(*converted);
+                        Value none;
+                        none.type = TypeInfo::Primitive(LexerIds::VOID);
+                        none.layout = Primitive_Layout(LexerIds::VOID);
+                        return none;
+                    }
+
+                    std::optional<Value> result = Acquire_Value(inner, layout);
+                    if (!result)
+                    {
+                        Release(*address);
+                        Release(*converted);
+                        return std::nullopt;
+                    }
+                    __Fn.Emit().Emit(method == "fetch_add" ? opcodes::atomic_addr : opcodes::atomic_subr,
+                                     {Operand::Register(result->reg), Operand::Register(address->reg),
+                                      Operand::Register(converted->reg)});
+                    Release(*address);
+                    Release(*converted);
+                    return result;
+                }
+            }
+
             // Hello.size(): the length of a char[] is the u64 stored right before its bytes (.ro layout).
             if (path.size() == 2 && path[1] == "size" && args.empty())
             {

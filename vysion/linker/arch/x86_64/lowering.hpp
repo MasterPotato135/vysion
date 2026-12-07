@@ -64,6 +64,7 @@ namespace vysionc
                 bool Emit_Task_Create(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Task_Start(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Await(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Task_Await(uint32_t index, const std::vector<DecodedOperand>& operands);
                 void Emit_Abort_If_Zero(Gpr value, uint32_t owner);
                 void Emit_Abort_If_Equal(Gpr value, int32_t expected, uint32_t owner);
                 uint32_t Reserve_Import_Stack(uint32_t extra_bytes);

@@ -143,18 +143,39 @@ namespace vysionc
                 TypeInfo type = parameter.t ? __Context.types.From_Type(*parameter.t) : TypeInfo();
                 TypeLayout layout = Layout_Of(type);
 
-                Reg reg = Register_For_Layout(layout, Column::Second);
+                bool mut_atomic = function.is_async && parameter.is_mut &&
+                                  type.is_atomic && type.atomic_value;
+                if (function.is_async && parameter.is_mut && !mut_atomic)
+                {
+                    __Context.Error("parâmetro mut async precisa usar atomic<T>: " + parameter.name);
+                    return false;
+                }
+                TypeLayout argument_layout = mut_atomic ? Pointer_Layout() : layout;
+                Reg reg = Register_For_Layout(argument_layout,
+                                              function.is_async ? Column::Next : Column::Second);
                 if (reg == Reg::None)
                 {
                     __Context.Error("tipo de parâmetro ainda não suportado: " + parameter.name);
                     return false;
                 }
 
-                uint32_t offset = fn.Frame().Allocate(layout.size, layout.align);
-                fn.Locals().Declare(parameter.name, offset, layout, type);
-
-                __Context.emitter.Emit(opcodes::arg, {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i))});
-                __Context.emitter.Emit(opcodes::storelocal, {Operand::Word(offset), Operand::Register(reg)});
+                uint32_t slot_size = mut_atomic ? Pointer_Layout().size : layout.size;
+                uint32_t slot_align = mut_atomic ? Pointer_Layout().align : layout.align;
+                uint32_t offset = fn.Frame().Allocate(slot_size, slot_align);
+                LocalVariable& local = fn.Locals().Declare(parameter.name, offset, layout, type);
+                local.is_reference = mut_atomic;
+                if (function.is_async)
+                {
+                    __Context.emitter.Emit(opcodes::async_arg,
+                                           {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i))});
+                }
+                else
+                {
+                    __Context.emitter.Emit(opcodes::arg,
+                                           {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i))});
+                }
+                __Context.emitter.Emit(opcodes::storelocal,
+                                       {Operand::Word(offset), Operand::Register(reg)});
             }
             return true;
         }

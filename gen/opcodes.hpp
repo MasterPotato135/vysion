@@ -814,6 +814,15 @@ enum class opcodes : uint16_t
     sys_console_setmode,
     sys_console_isenabled,
 
+    localaddr,
+    async_arg,
+    task_getarg,
+    task_await,
+    atomic_loadr,
+    atomic_storer,
+    atomic_addr,
+    atomic_subr,
+
     opcode_count,
 };
 

@@ -37,6 +37,7 @@ namespace vysionc
                 void Op_Rbp(Encoding encoding, uint32_t size, Gpr reg, bool byte_regs, int32_t displacement);
                 // Register-indirect memory operand with no displacement: [base].
                 void Op_Base(Encoding encoding, uint32_t size, Gpr reg, Gpr base);
+                void Lock_Op_Base(Encoding encoding, uint32_t size, Gpr reg, Gpr base);
 
                 // Memory operand [rip + target].
                 void Op_Rip(Encoding encoding, uint32_t size, Gpr reg, bool byte_regs, const Reference& target);

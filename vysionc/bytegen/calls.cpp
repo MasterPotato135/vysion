@@ -123,10 +123,21 @@ namespace vysionc
                                                           const std::vector<const nodes::Expr*>& args)
         {
             Context& ctx = __Fn.Ctx();
-            if (!args.empty() || !declaration.params.empty())
+            std::vector<const nodes::Expr*> all = args;
+            if (args.size() > declaration.params.size())
             {
-                ctx.Error("funções async com parâmetros ainda não são suportadas pelo backend Windows x86-64");
+                ctx.Error("há mais argumentos do que parâmetros em " + target.name);
                 return std::nullopt;
+            }
+            for (std::size_t i = args.size(); i < declaration.params.size(); ++i)
+            {
+                const nodes::item& parameter = *declaration.params[i];
+                if (!parameter.default_value || parameter.is_mut)
+                {
+                    ctx.Error("argumento ausente para '" + parameter.name + "' em " + target.name);
+                    return std::nullopt;
+                }
+                all.push_back(parameter.default_value.get());
             }
 
             TypeInfo result_type = declaration.return_type
@@ -141,14 +152,80 @@ namespace vysionc
                 return std::nullopt;
             }
 
+            std::vector<TypeInfo> mut_types;
+            std::vector<uint32_t> mut_indices;
+            std::vector<TypeLayout> argument_layouts;
+            for (std::size_t i = 0; i < declaration.params.size(); ++i)
+            {
+                const nodes::item& parameter = *declaration.params[i];
+                TypeInfo type = parameter.t ? ctx.types.From_Type(*parameter.t) : TypeInfo::Unknown();
+                if (parameter.is_mut)
+                {
+                    if (!type.is_atomic || !type.atomic_value || !type.atomic_value->Is_Integral())
+                    {
+                        ctx.Error("parâmetro mut '" + parameter.name +
+                                  "' de função async deve ser atomic<T> com T inteiro");
+                        return std::nullopt;
+                    }
+                    mut_types.push_back(*type.atomic_value);
+                    mut_indices.push_back(static_cast<uint32_t>(i));
+                    argument_layouts.push_back(Pointer_Layout());
+                }
+                else
+                {
+                    TypeLayout layout = Layout_Of(type);
+                    if (!layout.Is_Scalar() || layout.size > 8)
+                    {
+                        ctx.Error("tipo do parâmetro '" + parameter.name +
+                                  "' ainda não é suportado em funções async");
+                        return std::nullopt;
+                    }
+                    argument_layouts.push_back(layout);
+                }
+            }
+
             std::vector<Reg> saved = Save_Temporaries({});
             __Fn.Temps().Release_All();
+
+            for (std::size_t i = 0; i < all.size(); ++i)
+            {
+                const nodes::item& parameter = *declaration.params[i];
+                std::optional<Value> value;
+                if (parameter.is_mut)
+                {
+                    std::string name;
+                    if (!__Expr.Simple_Variable(*all[i], name))
+                    {
+                        ctx.Error("argumento mut '" + parameter.name + "' de " + target.name +
+                                  " precisa ser uma variável atomic<T>");
+                        return std::nullopt;
+                    }
+                    value = __Expr.Address_Variable(name);
+                }
+                else
+                {
+                    value = __Expr.Generate(*all[i]);
+                    if (value)
+                    {
+                        value = __Expr.Convert(*value, argument_layouts[i]);
+                    }
+                }
+                if (!value)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::push, {Operand::Register(value->reg)});
+                __Expr.Release(*value);
+            }
+
+            TypeInfo promise_type = TypeInfo::Promise(result_type);
+            promise_type.async_mut_items = mut_types;
+            promise_type.async_mut_indices = mut_indices;
+            promise_type.async_result_void = result_layout.Is_Void();
             for (Reg reg : saved)
             {
                 __Fn.Temps().Reserve(reg);
             }
-
-            TypeInfo promise_type = TypeInfo::Promise(result_type);
             std::optional<Value> promise = __Expr.Acquire_Value(promise_type, Pointer_Layout());
             if (!promise)
             {
@@ -157,9 +234,15 @@ namespace vysionc
 
             Emitter& emitter = __Fn.Emit();
             emitter.Emit(opcodes::task_create,
-                         {Operand::Register(promise->reg), Operand::Label(ctx.Function_Label(target))});
+                         {Operand::Register(promise->reg), Operand::Label(ctx.Function_Label(target)),
+                          Operand::Word(static_cast<uint32_t>(all.size()))});
             emitter.Emit(opcodes::task_start, {Operand::Register(promise->reg)});
 
+            if (!all.empty())
+            {
+                emitter.Emit(opcodes::stackfree,
+                             {Operand::Word(static_cast<uint32_t>(all.size() * kSlotBytes))});
+            }
             for (auto it = saved.rbegin(); it != saved.rend(); ++it)
             {
                 emitter.Emit(opcodes::pop, {Operand::Register(*it)});
