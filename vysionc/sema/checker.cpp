@@ -1104,9 +1104,11 @@ namespace vysionc
                           __Types.To_String(expected) + "'.");
                     break;
                 }
-                __Diagnostics.Report(Severity::Warning, DiagnosticKind::NARROWING_CONVERSION, &origin, element,
-                                     "Conversão de '" + __Types.To_String(from) + "' para '" +
-                                     __Types.To_String(to) + "' pode causar perda de precisão.");
+                // Conversão com perda de dados nunca é implícita: o programador deve pedir
+                // explicitamente com loss_cast<T>(valor).
+                Error(DiagnosticKind::NARROWING_CONVERSION, &origin, element,
+                      "Conversão de '" + __Types.To_String(from) + "' para '" + __Types.To_String(to) +
+                      "' perde dados. Use loss_cast<" + __Types.To_String(to) + ">(valor).");
                 break;
             }
 
@@ -1118,6 +1120,43 @@ namespace vysionc
 
             default:
                 break;
+        }
+    }
+
+    void Checker::Check_Cast(const TypeInfo& from, const TypeInfo& to, const nodes::node& origin,
+                             const nodes::node& operand, LexerIds kind)
+    {
+        TypeInfo actual = from.is_atomic && from.atomic_value ? *from.atomic_value : from;
+        if(actual.is_unknown || to.is_unknown)
+        {
+            return;
+        }
+
+        if(kind == LexerIds::LOSS_CAST)
+        {
+            // loss_cast<T>(v) só faz sentido entre tipos numéricos.
+            if(!actual.Is_Numeric() || !to.Is_Numeric())
+            {
+                Error(DiagnosticKind::TYPE_MISMATCH, &origin, "loss_cast",
+                      "loss_cast<" + __Types.To_String(to) + ">(...) só converte entre tipos numéricos; '" +
+                      __Types.To_String(from) + "' não pode ser convertido.");
+            }
+            return;
+        }
+
+        if(kind == LexerIds::CAST && actual.Is_Numeric() && to.Is_Numeric() &&
+           __Types.Convert(actual, to) == Conversion::Narrowing)
+        {
+            // Uma constante que cabe no tipo de destino não perde dados.
+            int64_t value = 0;
+            if(actual.Is_Integral() && to.Is_Integral() && Evaluate_Constant(&operand, value, 0) &&
+               Integer_Fits(to.base, value))
+            {
+                return;
+            }
+            Error(DiagnosticKind::NARROWING_CONVERSION, &origin, "cast",
+                  "Conversão de '" + __Types.To_String(from) + "' para '" + __Types.To_String(to) +
+                  "' perde dados. Use loss_cast<" + __Types.To_String(to) + ">(valor).");
         }
     }
 
@@ -1302,10 +1341,11 @@ namespace vysionc
             {
                 const auto& cast = static_cast<const nodes::CastExpr&>(expression);
                 Check_Type(cast.target.get(), expression);
-                Analyze_Expression(cast.operand.get());
+                Expr_Result operand = Analyze_Expression(cast.operand.get());
                 if(cast.target)
                 {
                     result.type = __Types.From_Type(*cast.target);
+                    Check_Cast(operand.type, result.type, expression, *cast.operand, cast.kind);
                 }
                 result.is_rvalue = true;
                 break;

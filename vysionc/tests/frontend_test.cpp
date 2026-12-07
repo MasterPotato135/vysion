@@ -250,8 +250,32 @@ int main(int argc, char** argv)
     Expect("negative constant into uint is out of range",
            Compile("public class Main { public static void main(char[][] argv) { uint u = -1; } }", "Main.vy"),
            false, "constant-out-of-range");
-    Expect("int variable into char is a warning, not an error",
+    Expect("int variable into char is an error (narrowing needs loss_cast)",
            Compile("public class Main { public static void main(char[][] argv) { int x = 5; char c = x; } }", "Main.vy"),
+           false, "narrowing-conversion");
+    Expect("loss_cast<char> of int variable compiles",
+           Compile("public class Main { public static void main(char[][] argv) { int x = 5; char c = loss_cast<char>(x); } }", "Main.vy"),
+           true);
+    Expect("cast<byte> of long variable is narrowing -> error",
+           Compile("public class Main { public static void main(char[][] argv) { long v = 300; byte x = cast<byte>(v); } }", "Main.vy"),
+           false, "narrowing-conversion");
+    Expect("loss_cast<byte> of long variable compiles",
+           Compile("public class Main { public static void main(char[][] argv) { long v = 300; byte x = loss_cast<byte>(v); } }", "Main.vy"),
+           true);
+    Expect("cast<long> of int widens without loss",
+           Compile("public class Main { public static void main(char[][] argv) { int v = 5; long x = cast<long>(v); } }", "Main.vy"),
+           true);
+    Expect("int -> uint implicit is narrowing (sign change)",
+           Compile("public class Main { public static void main(char[][] argv) { int a = 5; uint c = a; } }", "Main.vy"),
+           false, "narrowing-conversion");
+    Expect("double -> float implicit is narrowing",
+           Compile("public class Main { public static void main(char[][] argv) { double d = 1.0; float f = d; } }", "Main.vy"),
+           false, "narrowing-conversion");
+    Expect("loss_cast only between numeric types",
+           Compile("public class Main { public static void main(char[][] argv) { int a = 5; int[] b = loss_cast<int[]>(a); } }", "Main.vy"),
+           false, "type-mismatch");
+    Expect("narrowing constant that fits stays accepted",
+           Compile("public class Main { public static void main(char[][] argv) { byte b = 10; } }", "Main.vy"),
            true);
     Expect("uint + uint compiles",
            Compile("public class Main { public static void main(char[][] argv) { uint a = 1; uint b = 2; uint c = a + b; } }", "Main.vy"),

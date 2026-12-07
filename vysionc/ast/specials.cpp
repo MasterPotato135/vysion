@@ -18,7 +18,14 @@ namespace vysionc
         cast->kind = Current_Token().id;
         Advance_Token();
 
-        cast->target = Node_Cast<nodes::Type>(Transform_Type());
+        // cast<TYPE>(EXPR): o tipo vem entre '<' e '>', como em tuple<...>.
+        std::vector<std::unique_ptr<nodes::Type>> type_args;
+        if(!Read_Type_Args(type_args) || type_args.size() != 1)
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        cast->target = std::move(type_args.front());
         if(!cast->target || !Match_Token(LexerIds::LEFT_PAREN))
         {
             __Cursor = start;

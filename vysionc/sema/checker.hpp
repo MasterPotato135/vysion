@@ -101,6 +101,9 @@ namespace vysionc
         // Tipos
         void Check_Assignable(const TypeInfo& from, const TypeInfo& to, const nodes::node& origin,
                               const std::string& element);
+        // cast<T>(v) recusa conversões com perda; loss_cast<T>(v) as permite (só numéricos).
+        void Check_Cast(const TypeInfo& from, const TypeInfo& to, const nodes::node& origin,
+                        const nodes::node& operand, LexerIds kind);
 
         // Expressões
         Expr_Result Analyze_Expression(const nodes::node* expression);
