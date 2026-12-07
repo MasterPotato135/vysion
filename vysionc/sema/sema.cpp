@@ -42,6 +42,7 @@ namespace vysionc
 
         // Passagem 2: herança e análise dos corpos.
         __Validator.Link_Inheritance(__Resolver.Classes());
+        __Validator.Link_Interfaces(__Resolver.Interfaces());
         __Checker.Check_Program(program);
 
         // Entry Point: public class + public static void main() | main(char[][] argv).

@@ -113,6 +113,14 @@ namespace vysionc
                 break;
             }
 
+            case vysionc::AstIds::UNION_DECL:
+                Check_Union(static_cast<const nodes::UnionDecl&>(node));
+                break;
+
+            case vysionc::AstIds::INTERFACE_DECL:
+                Check_Interface(static_cast<const nodes::InterfaceDecl&>(node));
+                break;
+
             case vysionc::AstIds::FUNC_DECL:
                 Check_Function(static_cast<const nodes::FuncDecl&>(node));
                 break;
@@ -152,6 +160,87 @@ namespace vysionc
         if(variable.type)
         {
             Check_Assignable(value.type, __Types.From_Type(*variable.type), *variable.init, variable.name);
+        }
+    }
+
+    void Checker::Check_Union(const nodes::UnionDecl& decl)
+    {
+        if(decl.types.size() < 2)
+        {
+            Error(DiagnosticKind::INVALID_UNION, &decl, decl.name,
+                  "A union '" + decl.name + "' deve declarar pelo menos dois tipos distintos.");
+        }
+
+        std::vector<TypeInfo> members;
+        for(const auto& type : decl.types)
+        {
+            if(!type)
+            {
+                continue;
+            }
+            Check_Type(type.get(), decl);
+
+            TypeInfo member = __Types.From_Type(*type);
+            if(member.is_unknown)
+            {
+                continue;
+            }
+            if(member.klass && member.klass->kind == vysionc::AstIds::UNION_DECL)
+            {
+                Error(DiagnosticKind::INVALID_UNION, type.get(), decl.name,
+                      "A union '" + decl.name + "' não pode conter outra union.");
+                continue;
+            }
+
+            bool repeated = false;
+            for(const TypeInfo& previous : members)
+            {
+                if(previous.Same_As(member))
+                {
+                    repeated = true;
+                    break;
+                }
+            }
+            if(repeated)
+            {
+                Error(DiagnosticKind::INVALID_UNION, type.get(), decl.name,
+                      "O tipo '" + __Types.To_String(member) + "' aparece mais de uma vez na union '" + decl.name + "'.");
+            }
+            else
+            {
+                members.push_back(member);
+            }
+        }
+    }
+
+    void Checker::Check_Interface(const nodes::InterfaceDecl& decl)
+    {
+        if(!decl.body || decl.body->id != vysionc::AstIds::INTERFACE_BODY)
+        {
+            return;
+        }
+
+        const auto& members = static_cast<const nodes::InterfaceBody&>(*decl.body);
+        for(const auto& signature : members.signatures)
+        {
+            if(!signature)
+            {
+                continue;
+            }
+            if(signature->body)
+            {
+                Error(DiagnosticKind::INVALID_INTERFACE, signature.get(), signature->name,
+                      "Métodos de interface não podem ter corpo; a implementação fica na classe.");
+            }
+            Check_Type(signature->return_type.get(), *signature);
+            for(const auto& parameter : signature->params)
+            {
+                if(!parameter)
+                {
+                    continue;
+                }
+                Check_Type(parameter->t.get(), *parameter);
+            }
         }
     }
 

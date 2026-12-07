@@ -19,6 +19,7 @@ namespace vysionc
 
         // Resolve as bases de cada classe e detecta herança inválida ou cíclica.
         void Link_Inheritance(const std::vector<Symbol*>& classes);
+        void Link_Interfaces(const std::vector<Symbol*>& interfaces);
 
         // Regras de membros: modificadores, overrides e destrutores.
         void Validate_Class(const Symbol& cls);

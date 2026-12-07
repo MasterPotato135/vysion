@@ -466,6 +466,43 @@ int main(int argc, char** argv)
            Compile("public class Main { enum Platform { WINDOWS, LINUX } const Platform TARGET = Platform.WINDOWS; public static void main(char[][] argv) { if const (TARGET == Platform.WINDOWS) { } } }", "Main.vy"),
            true);
 
+    // ---- Unions e interfaces (v2: frontend, validação e frame sem lowering) ----------------------
+    const std::string entry = "public class Main { public static void main() { } } ";
+    Expect("union no escopo global com dois tipos compila",
+           Compile(entry + "union Num { int, char }", "Main.vy"), true);
+    Expect("union com um tipo -> invalid-union",
+           Compile(entry + "union Num { int }", "Main.vy"), false, "invalid-union");
+    Expect("union com tipo repetido -> invalid-union",
+           Compile(entry + "union Num { int, int }", "Main.vy"), false, "invalid-union");
+    Expect("union aninhada em union -> invalid-union",
+           Compile(entry + "union A { int, char } union B { A, int }", "Main.vy"), false, "invalid-union");
+    Expect("variavel local do tipo union compila",
+           Compile("union Num { int, char } public class Main { public static void main() { Num n; } }", "Main.vy"), true);
+    Expect("union como parametro compila (decisao 3: union passa como argumento)",
+           Compile("union Num { int, char } public class Main { public static void main() { } static void f(Num x) { } }", "Main.vy"),
+           true);
+    Expect("union passada como argumento compila",
+           Compile("union Num { int, char } public class Main { public static void main() { } static void f(Num a) { } static void g() { Num n; f(n); } }", "Main.vy"),
+           true);
+    Expect("interface no escopo global com assinaturas compila",
+           Compile("interface Shape { int area(); void draw(int x); } public class Main { public static void main() { } }", "Main.vy"), true);
+    Expect("interface como tipo de parametro compila (uso so no frontend)",
+           Compile("interface Shape { int area(); } public class Main { public static void main() { } static void f(Shape s) { } }", "Main.vy"), true);
+    Expect("assinatura de interface com corpo -> invalid-interface",
+           Compile(entry + "interface Shape { int area() { return 1; } }", "Main.vy"), false, "invalid-interface");
+    Expect("interface com tipo de parametro desconhecido -> erro de tipo",
+           Compile(entry + "interface Shape { void f(Desconhecido d); }", "Main.vy"), false);
+
+    // ---- Herança entre interfaces (v3) --------------------------------------------------------
+    Expect("interface herdando de interface compila",
+           Compile(entry + "interface A { int f(); } interface B : A { int g(); }", "Main.vy"), true);
+    Expect("interface herdando de classe -> undeclared-identifier",
+           Compile(entry + "class C { } interface B : C { }", "Main.vy"), false, "undeclared-identifier");
+    Expect("interface herdando de si mesma -> invalid-inheritance",
+           Compile(entry + "interface A : A { }", "Main.vy"), false, "invalid-inheritance");
+    Expect("ciclo entre interfaces -> invalid-inheritance",
+           Compile(entry + "interface A : B { } interface B : A { }", "Main.vy"), false, "invalid-inheritance");
+
     std::cout << (failures == 0 ? "ALL OK" : "FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }

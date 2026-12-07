@@ -53,6 +53,7 @@ namespace vysionc
 
         Symbol* Symbol_Of(const nodes::node* declaration) const;
         const std::vector<Symbol*>& Classes() const;
+        const std::vector<Symbol*>& Interfaces() const;
 
         static const nodes::ClassDecl* As_Class(const nodes::node& node);
         static std::string Join(const std::vector<std::string>& names);
@@ -68,11 +69,15 @@ namespace vysionc
         Scope* __Global = nullptr;
         std::unordered_map<const nodes::node*, Symbol*> __By_Declaration;
         std::vector<Symbol*> __Classes;
+        std::vector<Symbol*> __Interfaces;
 
         Symbol* Declare(Scope& scope, std::unique_ptr<Symbol> symbol, const nodes::node& origin);
         Symbol* Declare_Variable(const nodes::VarDecl& variable, Scope& scope);
         Symbol* Declare_Function(const nodes::FuncDecl& function, Scope& scope,
                                  const Symbol* owner, LexerIds access);
+        Symbol* Declare_Union(const nodes::UnionDecl& decl, const nodes::node& origin, Scope& parent, LexerIds access);
+        Symbol* Declare_Interface(const nodes::InterfaceDecl& decl, const nodes::node& origin, Scope& parent,
+                                  LexerIds access);
         Symbol* Declare_Enum(const nodes::EnumDecl& decl, const nodes::node& origin, Scope& parent,
                              const Symbol* owner, LexerIds access);
         Symbol* Declare_Class(const nodes::ClassDecl& cls, const nodes::node& origin, Scope& parent,

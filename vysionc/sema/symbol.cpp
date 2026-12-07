@@ -9,7 +9,8 @@ namespace vysionc
 
     bool Symbol::Is_Type() const
     {
-        return body != nullptr && !Is_Namespace();
+        return (body != nullptr || kind == vysionc::AstIds::UNION_DECL || kind == vysionc::AstIds::INTERFACE_DECL) &&
+               !Is_Namespace();
     }
 
     bool Symbol::Is_Function() const
@@ -38,6 +39,10 @@ namespace vysionc
 
     const nodes::ClassDecl* Symbol::Class() const
     {
+        if(kind == vysionc::AstIds::UNION_DECL || kind == vysionc::AstIds::INTERFACE_DECL)
+        {
+            return nullptr;
+        }
         return Is_Type() ? static_cast<const nodes::ClassDecl*>(declaration) : nullptr;
     }
 }

@@ -38,6 +38,8 @@ namespace vysionc
             case vysionc::AstIds::SEALED_DECL:
             case vysionc::AstIds::PARTIAL_DECL:
             case vysionc::AstIds::ENUM_DECL:
+            case vysionc::AstIds::UNION_DECL:
+            case vysionc::AstIds::INTERFACE_DECL:
             case vysionc::AstIds::IMPORT_DECL:
                 return true;
 
@@ -50,8 +52,61 @@ namespace vysionc
                 std::string what = Describe_Global_Violation(node, element);
                 __Diagnostics.Report(Severity::Error, DiagnosticKind::GLOBAL_SCOPE_VIOLATION, &node, element,
                                      "Não é permitido declarar " + what +
-                                     " no escopo global; apenas classes e variáveis globais são aceitas.");
+                                     " no escopo global; apenas classes, enums, unions, interfaces e variáveis globais são aceitas.");
                 return false;
+            }
+        }
+    }
+
+    // Herança entre interfaces: só interfaces podem ser base de interfaces.
+    void Validator::Link_Interfaces(const std::vector<Symbol*>& interfaces)
+    {
+        for(Symbol* iface : interfaces)
+        {
+            const nodes::InterfaceDecl* decl = static_cast<const nodes::InterfaceDecl*>(iface->declaration);
+            for(const auto& base : decl->bases)
+            {
+                if(!base)
+                {
+                    continue;
+                }
+
+                std::string name = Resolver::Join(base->Names);
+                Symbol* target = nullptr;
+                for(Symbol* candidate : __Resolver.Resolve_Path(base->Names, iface->home))
+                {
+                    if(candidate->kind == vysionc::AstIds::INTERFACE_DECL)
+                    {
+                        target = candidate;
+                        break;
+                    }
+                }
+
+                if(!target)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::UNDECLARED_IDENTIFIER, decl, name,
+                                         "A interface base '" + name + "' não foi declarada como interface.");
+                    continue;
+                }
+
+                if(target == iface)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_INHERITANCE, decl, name,
+                                         "A interface '" + iface->name + "' não pode herdar de si mesma.");
+                    continue;
+                }
+
+                iface->bases.push_back(target);
+            }
+        }
+
+        for(Symbol* iface : interfaces)
+        {
+            std::set<const Symbol*> visited;
+            if(Reaches(*iface, *iface, visited))
+            {
+                __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_INHERITANCE, iface->declaration,
+                                     iface->name, "Herança cíclica envolvendo a interface '" + iface->name + "'.");
             }
         }
     }

@@ -128,6 +128,8 @@ namespace vysionc
             case DiagnosticKind::PUBLIC_CLASS_NAMED_MAIN:     return "public-class-named-main";
             case DiagnosticKind::ENTRY_POINT_DUPLICATE:       return "entry-point-duplicate";
             case DiagnosticKind::NOT_CONSTANT_EXPRESSION:     return "not-constant-expression";
+            case DiagnosticKind::INVALID_UNION:               return "invalid-union";
+            case DiagnosticKind::INVALID_INTERFACE:           return "invalid-interface";
         }
         return "unknown";
     }

@@ -95,6 +95,7 @@ namespace vysionc
     {
         __By_Declaration.clear();
         __Classes.clear();
+        __Interfaces.clear();
         __Stack.clear();
         __Scopes.clear();
         __Global = Create_Scope(ScopeKind::Global, nullptr);
@@ -172,6 +173,14 @@ namespace vysionc
 
             case vysionc::AstIds::ENUM_DECL:
                 Declare_Enum(static_cast<const nodes::EnumDecl&>(node), node, *__Global, nullptr, LexerIds::PUBLIC);
+                break;
+
+            case vysionc::AstIds::UNION_DECL:
+                Declare_Union(static_cast<const nodes::UnionDecl&>(node), node, *__Global, LexerIds::PUBLIC);
+                break;
+
+            case vysionc::AstIds::INTERFACE_DECL:
+                Declare_Interface(static_cast<const nodes::InterfaceDecl&>(node), node, *__Global, LexerIds::PUBLIC);
                 break;
 
             case vysionc::AstIds::ASYNC_DECL:
@@ -281,6 +290,11 @@ namespace vysionc
         return found == __By_Declaration.end() ? nullptr : found->second;
     }
 
+    const std::vector<Symbol*>& Resolver::Interfaces() const
+    {
+        return __Interfaces;
+    }
+
     const std::vector<Symbol*>& Resolver::Classes() const
     {
         return __Classes;
@@ -369,6 +383,53 @@ namespace vysionc
     }
 
     // An enum is a type whose scope holds its members, so Platform.WINDOWS resolves like a class member.
+    Symbol* Resolver::Declare_Union(const nodes::UnionDecl& decl, const nodes::node& origin, Scope& parent,
+                                    LexerIds access)
+    {
+        auto symbol = std::make_unique<Symbol>();
+        symbol->name = decl.name;
+        symbol->kind = vysionc::AstIds::UNION_DECL;
+        symbol->declaration = &decl;
+        symbol->access = access;
+        symbol->home = &parent;
+        return Declare(parent, std::move(symbol), origin);
+    }
+
+    Symbol* Resolver::Declare_Interface(const nodes::InterfaceDecl& decl, const nodes::node& origin, Scope& parent,
+                                        LexerIds access)
+    {
+        auto symbol = std::make_unique<Symbol>();
+        symbol->name = decl.name;
+        symbol->kind = vysionc::AstIds::INTERFACE_DECL;
+        symbol->declaration = &decl;
+        symbol->access = access;
+        symbol->home = &parent;
+        Symbol* interface_symbol = Declare(parent, std::move(symbol), origin);
+        if(!interface_symbol)
+        {
+            return nullptr;
+        }
+
+        // Assinaturas ficam no escopo da interface; o despacho depende do modelo de objetos (fora desta versão).
+        Scope* body = Create_Scope(ScopeKind::Class, &parent);
+        body->owner = interface_symbol;
+        interface_symbol->body = body;
+        __Interfaces.push_back(interface_symbol);
+
+        if(decl.body && decl.body->id == vysionc::AstIds::INTERFACE_BODY)
+        {
+            const auto& members = static_cast<const nodes::InterfaceBody&>(*decl.body);
+            for(const auto& signature : members.signatures)
+            {
+                if(signature)
+                {
+                    Declare_Function(*signature, *body, interface_symbol, LexerIds::PUBLIC);
+                }
+            }
+        }
+        return interface_symbol;
+    }
+
     Symbol* Resolver::Declare_Enum(const nodes::EnumDecl& decl, const nodes::node& origin, Scope& parent,
                                    const Symbol* owner, LexerIds access)
     {

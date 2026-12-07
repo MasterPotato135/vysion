@@ -77,6 +77,8 @@ namespace vysionc
         // Escopo global e declarações
         void Check_Top_Level(const nodes::node& node);
         void Check_Global_Var(const nodes::VarDecl& variable);
+        void Check_Union(const nodes::UnionDecl& decl);
+        void Check_Interface(const nodes::InterfaceDecl& decl);
         void Check_Global_Statement(const nodes::ExprStatement& statement);
         void Check_Class(const Symbol& cls, const nodes::ClassDecl& decl);
         void Check_Function(const nodes::FuncDecl& function);
