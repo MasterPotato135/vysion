@@ -127,6 +127,8 @@ namespace vysionc
                         case opcodes::ld:
                         case opcodes::ldi:
                         case opcodes::ldr:
+                        case opcodes::getfield:
+                        case opcodes::setfield:
                         case opcodes::wr:
                         case opcodes::push:
                         case opcodes::pop:
@@ -613,6 +615,25 @@ namespace vysionc
 
                     case opcodes::ldr:
                         __As.Op_Base(encoding::kMovLoad, 8, Native(ops[0].reg), Native(ops[1].reg));
+                        return true;
+
+                    // Object fields are 8-byte slots at a constant offset from the block's data pointer.
+                    case opcodes::getfield:
+                        Mov(Gpr::R11, Native(ops[1].reg));
+                        if (ops[2].value != 0)
+                        {
+                            __As.Arith_Imm(extension::kAdd, Gpr::R11, static_cast<int32_t>(ops[2].value));
+                        }
+                        __As.Op_Base(encoding::kMovLoad, 8, Native(ops[0].reg), Gpr::R11);
+                        return true;
+
+                    case opcodes::setfield:
+                        Mov(Gpr::R11, Native(ops[0].reg));
+                        if (ops[1].value != 0)
+                        {
+                            __As.Arith_Imm(extension::kAdd, Gpr::R11, static_cast<int32_t>(ops[1].value));
+                        }
+                        __As.Op_Base(encoding::kMovStore, 8, Native(ops[2].reg), Gpr::R11);
                         return true;
 
                     case opcodes::wr:

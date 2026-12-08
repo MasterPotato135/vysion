@@ -180,7 +180,8 @@ namespace vysionc
                 fn.Set_Generator(async_context_offset, generator_yield_layout);
                 emitter.Emit(opcodes::generator_context, {Operand::Word(async_context_offset)});
             }
-            bool ok = Emit_Parameters(fn, function, symbol);
+            bool ok = Emit_Parameters(fn, function.params, function.is_async, function.is_yield, function.name,
+                                  symbol.is_static ? nullptr : symbol.owner);
 
             ExpressionGen expressions(fn);
             CallGen calls(fn, expressions);
@@ -242,26 +243,28 @@ namespace vysionc
             return ok;
         }
 
-        bool FunctionGen::Emit_Parameters(FunctionState& fn, const nodes::FuncDecl& function, const Symbol& symbol)
+        bool FunctionGen::Emit_Parameters(FunctionState& fn, const std::vector<std::unique_ptr<nodes::item>>& params,
+                                          bool is_async, bool is_yield, const std::string& name,
+                                          const Symbol* receiver_owner)
         {
             // Instance method: argument 0 is the receiver pointer, declared as the local 'this'.
-            const bool has_receiver = symbol.owner != nullptr && !symbol.is_static;
+            const bool has_receiver = receiver_owner != nullptr;
             const uint32_t shift = has_receiver ? 1 : 0;
             if (has_receiver)
             {
-                if (function.is_async || function.is_yield)
+                if (is_async || is_yield)
                 {
-                    __Context.Error("métodos async/yield de instância ainda não suportados: " + function.name);
+                    __Context.Error("métodos async/yield de instância ainda não suportados: " + name);
                     return false;
                 }
                 TypeLayout self_layout = Pointer_Layout();
                 Reg self_reg = Register_For_Layout(self_layout, Column::Second);
                 if (self_reg == Reg::None)
                 {
-                    __Context.Error("receptor de método de instância sem registrador: " + function.name);
+                    __Context.Error("receptor de método de instância sem registrador: " + name);
                     return false;
                 }
-                TypeInfo self_type = TypeInfo::Class(symbol.owner);
+                TypeInfo self_type = TypeInfo::Class(receiver_owner);
                 uint32_t self_offset = fn.Frame().Allocate(self_layout.size, self_layout.align);
                 fn.Locals().Declare("this", self_offset, self_layout, self_type);
                 __Context.emitter.Emit(opcodes::arg, {Operand::Register(self_reg), Operand::Word(0)});
@@ -269,28 +272,28 @@ namespace vysionc
                 fn.Locals().Find("this")->is_initialized = true;
             }
 
-            for (size_t i = 0; i < function.params.size(); ++i)
+            for (size_t i = 0; i < params.size(); ++i)
             {
-                const nodes::item& parameter = *function.params[i];
+                const nodes::item& parameter = *params[i];
                 TypeInfo type = parameter.t ? __Context.types.From_Type(*parameter.t) : TypeInfo();
                 TypeLayout layout = Layout_Of(type);
 
-                bool mut_atomic = function.is_async && parameter.is_mut &&
+                bool mut_atomic = is_async && parameter.is_mut &&
                                   type.is_atomic && type.atomic_value;
-                if (function.is_yield && (parameter.is_mut || !layout.Is_Scalar() ||
+                if (is_yield && (parameter.is_mut || !layout.Is_Scalar() ||
                                           layout.klass == ValueClass::Float || layout.size > 8))
                 {
                     __Context.Error("parâmetro yield ainda não suportado: " + parameter.name);
                     return false;
                 }
-                if (function.is_async && parameter.is_mut && !mut_atomic)
+                if (is_async && parameter.is_mut && !mut_atomic)
                 {
                     __Context.Error("parâmetro mut async precisa usar atomic<T>: " + parameter.name);
                     return false;
                 }
                 TypeLayout argument_layout = mut_atomic ? Pointer_Layout() : layout;
                 Reg reg = Register_For_Layout(argument_layout,
-                                              function.is_async || function.is_yield ? Column::Next : Column::Second);
+                                              is_async || is_yield ? Column::Next : Column::Second);
                 if (reg == Reg::None)
                 {
                     __Context.Error("tipo de parâmetro ainda não suportado: " + parameter.name);
@@ -302,12 +305,12 @@ namespace vysionc
                 uint32_t offset = fn.Frame().Allocate(slot_size, slot_align);
                 LocalVariable& local = fn.Locals().Declare(parameter.name, offset, layout, type);
                 local.is_reference = mut_atomic;
-                if (function.is_yield)
+                if (is_yield)
                 {
                     __Context.emitter.Emit(opcodes::generator_arg,
                                            {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i))});
                 }
-                else if (function.is_async)
+                else if (is_async)
                 {
                     __Context.emitter.Emit(opcodes::async_arg,
                                            {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i) + shift)});
@@ -322,6 +325,162 @@ namespace vysionc
                 local.is_initialized = true;
             }
             return true;
+        }
+
+        // Shared prologue/epilogue for constructors: receiver first, then the declared parameters.
+        bool FunctionGen::Emit_Instance_Routine(LabelId entry, const std::string& mangled, const Symbol& klass,
+                                                const std::vector<std::unique_ptr<nodes::item>>& params,
+                                                const nodes::Block* body)
+        {
+            Emitter& emitter = __Context.emitter;
+            LabelId exit = __Context.labels.Create(mangled + ".exit");
+
+            emitter.Bind(entry);
+            uint32_t enter_at = emitter.Emit(opcodes::enter, {Operand::Word(0)});
+
+            FunctionState fn(__Context, mangled, exit, Primitive_Layout(LexerIds::VOID));
+            fn.Set_Owner(&klass);
+            fn.Locals().Push();
+            bool ok = Emit_Parameters(fn, params, false, false, mangled, &klass);
+
+            ExpressionGen expressions(fn);
+            CallGen calls(fn, expressions);
+            expressions.Attach(calls);
+            StatementGen statements(fn, expressions);
+
+            if (ok)
+            {
+                ok = Emit_Field_Initializers(fn, expressions, klass);
+            }
+            if (ok && body)
+            {
+                ok = statements.Emit_Block(*body);
+            }
+
+            ok = statements.Emit_Cleanup(0) && ok;
+            fn.Locals().Pop();
+            emitter.Bind(exit);
+            emitter.Emit(opcodes::leave);
+            emitter.Emit(opcodes::ret);
+            emitter.Patch_Word(enter_at, 0, fn.Frame().Frame_Size());
+            return ok;
+        }
+
+        // Field initializers run on the receiver before the constructor body.
+        bool FunctionGen::Emit_Field_Initializers(FunctionState& fn, ExpressionGen& expressions, const Symbol& klass)
+        {
+            std::vector<InstanceField> fields;
+            uint32_t size = 0;
+            if (!Instance_Layout(__Context, klass, fields, size))
+            {
+                return false;
+            }
+            bool any = false;
+            for (const InstanceField& entry : fields)
+            {
+                if (entry.field->init)
+                {
+                    any = true;
+                }
+            }
+            if (!any)
+            {
+                return true;
+            }
+
+            const LocalVariable* self_local = fn.Locals().Find("this");
+            if (self_local == nullptr)
+            {
+                __Context.Error("inicializador de campo fora de construtor: " + klass.name);
+                return false;
+            }
+            std::optional<Value> self = expressions.Acquire_Value(TypeInfo::Class(&klass), Pointer_Layout());
+            if (!self)
+            {
+                return false;
+            }
+            __Context.emitter.Emit(opcodes::loadlocal,
+                                   {Operand::Register(self->reg), Operand::Word(self_local->frame_offset)});
+
+            bool ok = true;
+            for (const InstanceField& entry : fields)
+            {
+                if (!entry.field->init)
+                {
+                    continue;
+                }
+                std::optional<Value> initial = expressions.Generate(*entry.field->init);
+                if (!initial)
+                {
+                    ok = false;
+                    break;
+                }
+                std::optional<Value> converted = expressions.Convert(*initial, entry.layout);
+                if (!converted)
+                {
+                    ok = false;
+                    break;
+                }
+                Value value = *converted;
+                __Context.emitter.Emit(opcodes::setfield,
+                                       {Operand::Register(self->reg), Operand::Word(entry.offset),
+                                        Operand::Register(value.reg)});
+                // The object now holds the value's reference, so the temporary must not release it.
+                value.owns_managed_reference = false;
+                expressions.Release(value);
+            }
+            expressions.Release(*self);
+            return ok;
+        }
+
+        bool FunctionGen::Emit_Constructor(const Symbol& constructor, const Symbol& klass,
+                                           const nodes::ConstructorDecl& declaration)
+        {
+            LabelId entry = __Context.Function_Label(constructor);
+            SymbolInfo& info = __Context.symbols.Get_Or_Create(&constructor);
+            if (info.emitted)
+            {
+                __Context.Error("construtor gerado mais de uma vez: " + klass.name);
+                return false;
+            }
+            info.emitted = true;
+            return Emit_Instance_Routine(entry, info.mangled, klass, declaration.params, declaration.body.get());
+        }
+
+        // Generated only when a class has field initializers and no declared constructor.
+        bool FunctionGen::Emit_Implicit_Constructor(const Symbol& klass)
+        {
+            std::vector<InstanceField> fields;
+            uint32_t size = 0;
+            if (!Instance_Layout(__Context, klass, fields, size))
+            {
+                return false;
+            }
+            bool any = false;
+            for (const InstanceField& entry : fields)
+            {
+                if (entry.field->init)
+                {
+                    any = true;
+                }
+            }
+            if (!any)
+            {
+                return true;
+            }
+            LabelId entry = Implicit_Constructor_Label(__Context, klass);
+            static const std::vector<std::unique_ptr<nodes::item>> no_params;
+            return Emit_Instance_Routine(entry, klass.name + ".<implicit-constructor>", klass, no_params, nullptr);
+        }
+
+        LabelId Implicit_Constructor_Label(Context& ctx, const Symbol& klass)
+        {
+            SymbolInfo& info = ctx.symbols.Get_Or_Create(&klass);
+            if (info.ctor_label == kInvalidLabel)
+            {
+                info.ctor_label = ctx.labels.Create(klass.name + ".<implicit-constructor>");
+            }
+            return info.ctor_label;
         }
     }
 }

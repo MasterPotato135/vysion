@@ -25,16 +25,37 @@ namespace vysionc
                 const nodes::FuncDecl* declaration = function.Function();
                 info.kind = SymbolKind::Function;
                 info.arity = declaration ? static_cast<uint32_t>(declaration->params.size()) : 0;
+                std::string name = function.name;
+                if (function.kind == vysionc::AstIds::CONSTRUCTOR_DECL)
+                {
+                    // Constructors have no FuncDecl: arity comes from the constructor, the name from its signature.
+                    const auto* constructor = static_cast<const nodes::ConstructorDecl*>(function.declaration);
+                    info.arity = constructor ? static_cast<uint32_t>(constructor->params.size()) : 0;
+                    name = "<constructor>" + function.signature;
+                }
 
                 std::vector<std::string> scope;
                 if (function.owner != nullptr)
                 {
                     scope.push_back(function.owner->name);
                 }
-                info.mangled = mangler.Function(scope, function.name, info.arity);
+                info.mangled = mangler.Function(scope, name, info.arity);
                 info.label = labels.Create(info.mangled);
             }
             return info.label;
+        }
+
+        uint32_t Context::Type_Id(const TypeInfo& type)
+        {
+            std::string key = types.To_String(type);
+            auto found = type_ids.find(key);
+            if (found != type_ids.end())
+            {
+                return found->second;
+            }
+            uint32_t id = static_cast<uint32_t>(type_ids.size()) + 1;
+            type_ids.emplace(key, id);
+            return id;
         }
 
         void Context::Error(const std::string& message, int line, int column)

@@ -1,4 +1,5 @@
 #include <bytegen/layout.hpp>
+#include <sema/symbol.hpp>
 
 namespace vysionc
 {
@@ -86,7 +87,14 @@ namespace vysionc
             return Primitive_Layout(type.base);
         }
 
-        bool Is_Managed_Char_Array(const TypeInfo& type)
+        bool Is_Managed_Instance(const TypeInfo& type)
+{
+    return type.klass != nullptr && !type.klass->is_static_class && type.pointers == 0 &&
+           type.arrays == 0 && type.references == 0 && !type.is_unknown &&
+           !type.is_promise && !type.is_generator;
+}
+
+bool Is_Managed_Char_Array(const TypeInfo& type)
         {
             return type.base == LexerIds::CHAR && type.arrays == 1 && type.pointers == 0 &&
                    type.references == 0 && !type.is_promise && !type.is_generator;
@@ -102,3 +110,4 @@ namespace vysionc
         }
     }
 }
+

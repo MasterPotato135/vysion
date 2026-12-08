@@ -35,7 +35,18 @@ namespace vysionc
         // Generates code for expressions. Each one leaves its value in a register.
         //
         // In this version, && and || evaluate both sides (no short-circuit).
-        class ExpressionGen
+        // One instance field with its byte offset inside the object.
+struct InstanceField
+{
+    const nodes::FieldDecl* field = nullptr;
+    uint32_t offset = 0;
+    TypeLayout layout;
+};
+
+// Computes the field offsets and the total (8-byte aligned) size of a class instance.
+bool Instance_Layout(Context& ctx, const Symbol& klass, std::vector<InstanceField>& fields, uint32_t& size);
+
+class ExpressionGen
         {
         public:
             explicit ExpressionGen(FunctionState& fn);
@@ -45,6 +56,12 @@ namespace vysionc
             std::optional<Value> Generate(const nodes::Expr& expr);
             std::optional<Value> Generate_Node(const nodes::node& node);
             std::optional<Value> Await_Value(Value promise);
+
+            // Union values are managed blocks: [tag (8)][payload (8)], tag = Context::Type_Id of the member.
+            std::optional<Value> Box_Union(Value value, const TypeInfo& union_type);
+            std::optional<Value> Union_Member(Value union_value, const TypeInfo& member);
+            std::optional<Value> Union_Id(Value union_value);
+            std::optional<Value> Typeid_Of(const TypeInfo& type);
 
             std::optional<Value> Immediate(int64_t value, const TypeInfo& type);
             // new Class() for a non-static class: the instance is allocated on the heap.
@@ -74,6 +91,7 @@ namespace vysionc
             std::optional<Value> Postfix(const nodes::PostfixExpr& expr);
             std::optional<Value> Cast(const nodes::CastExpr& expr);
             std::optional<Value> Await(const nodes::AwaitExpr& expr);
+            std::optional<Value> Union_Field(Value union_value, int32_t offset, const TypeInfo& type);
             std::optional<Value> Apply(LexerIds op, Value left, Value right, const nodes::node& origin);
             std::optional<Value> Normalize_Boolean(Value value);
             std::optional<Value> Logical_Not(Value operand);

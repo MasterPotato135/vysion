@@ -64,16 +64,27 @@ namespace vysionc
 
         // Generates a complete function: prologue (enter and argument capture),
         // body, exit label, epilogue (leave and ret).
+        class ExpressionGen;
+
+        // Label of the implicit constructor of a class: runs its field initializers.
+        LabelId Implicit_Constructor_Label(Context& ctx, const Symbol& klass);
+
         class FunctionGen
         {
         public:
             explicit FunctionGen(Context& context);
 
-            bool Emit(const Symbol& symbol, const nodes::FuncDecl& function);
+            bool Emit_Constructor(const Symbol& constructor, const Symbol& klass, const nodes::ConstructorDecl& declaration);
+        bool Emit_Implicit_Constructor(const Symbol& klass);
+        bool Emit(const Symbol& symbol, const nodes::FuncDecl& function);
 
         private:
             // A method of a class (owner set, not static) receives 'this' as hidden argument 0.
-            bool Emit_Parameters(FunctionState& fn, const nodes::FuncDecl& function, const Symbol& symbol);
+            bool Emit_Parameters(FunctionState& fn, const std::vector<std::unique_ptr<nodes::item>>& params,
+                             bool is_async, bool is_yield, const std::string& name, const Symbol* receiver_owner);
+        bool Emit_Instance_Routine(LabelId entry, const std::string& mangled, const Symbol& klass,
+                                   const std::vector<std::unique_ptr<nodes::item>>& params, const nodes::Block* body);
+        bool Emit_Field_Initializers(FunctionState& fn, ExpressionGen& expressions, const Symbol& klass);
 
             Context& __Context;
         };

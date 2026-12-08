@@ -56,7 +56,7 @@ namespace vysionc
                     continue;
                 }
 
-                if (!local->type.is_promise && !Is_Managed_Char_Array(local->type))
+                if (!local->type.is_promise && !Is_Managed_Char_Array(local->type) && !local->owns_instance)
                 {
                     continue;
                 }
@@ -517,6 +517,7 @@ namespace vysionc
                 }
                 uint32_t offset = __Fn.Frame().Allocate(value->layout.size, value->layout.align);
                 __Fn.Locals().Declare(variable.name, offset, value->layout, value->type);
+__Fn.Locals().Find(variable.name)->owns_instance = Is_Managed_Instance(value->type);
                 bool ok = __Expr.Store_Variable(variable.name, *value, variable);
                 __Expr.Release(*value);
                 return ok;
@@ -532,6 +533,7 @@ namespace vysionc
 
             uint32_t offset = __Fn.Frame().Allocate(layout.size, layout.align);
             __Fn.Locals().Declare(variable.name, offset, layout, type);
+__Fn.Locals().Find(variable.name)->owns_instance = Is_Managed_Instance(type);
             if (!variable.init)
             {
                 if (type.is_promise)

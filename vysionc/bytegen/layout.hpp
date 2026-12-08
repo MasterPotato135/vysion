@@ -37,6 +37,8 @@ namespace vysionc
         TypeLayout Pointer_Layout();
         TypeLayout Layout_Of(const TypeInfo& type);
         bool Is_Managed_Char_Array(const TypeInfo& type);
+        // A class instance held by a managed reference (not a pointer, array or reference).
+        bool Is_Managed_Instance(const TypeInfo& type);
 
         // Register that fits the layout, or None when the type does not fit in a register.
         Reg Register_For_Layout(const TypeLayout& layout, Column column);

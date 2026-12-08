@@ -28,6 +28,8 @@ namespace vysionc
             SymbolKind kind = SymbolKind::Unknown;
             std::string mangled;
             LabelId label = kInvalidLabel;
+            // Label of the implicit constructor (field initializers without a declared constructor).
+            LabelId ctor_label = kInvalidLabel;
             uint32_t data_offset = 0;
             TypeLayout layout;
             uint32_t arity = 0;
@@ -57,6 +59,8 @@ namespace vysionc
             bool is_initialized = false;
             bool is_generator_binding = false;
             uint32_t generator_handle_offset = 0;
+            // True for a local of class type: it owns one reference, released at scope end.
+            bool owns_instance = false;
         };
 
         // Stack of block scopes. Lookup goes from the innermost scope outward.

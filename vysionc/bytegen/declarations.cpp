@@ -99,6 +99,35 @@ namespace vysionc
                 return ok;
             }
 
+            // Constructors and field initializers are emitted as routines of the class (not for static classes).
+            const Symbol* klass = __Context.resolver.Symbol_Of(&cls);
+            if (klass != nullptr && klass->body && !klass->is_static_class)
+            {
+                bool declared = false;
+                for (Symbol* constructor : klass->body->Find_Local("<constructor>"))
+                {
+                    if (constructor == nullptr || constructor->declaration == nullptr)
+                    {
+                        continue;
+                    }
+                    declared = true;
+                    const auto& declaration = *static_cast<const nodes::ConstructorDecl*>(constructor->declaration);
+                    FunctionGen generator(__Context);
+                    if (!generator.Emit_Constructor(*constructor, *klass, declaration))
+                    {
+                        ok = false;
+                    }
+                }
+                if (!declared)
+                {
+                    FunctionGen generator(__Context);
+                    if (!generator.Emit_Implicit_Constructor(*klass))
+                    {
+                        ok = false;
+                    }
+                }
+            }
+
             for (const auto& member : cls.body->members)
             {
                 const auto* class_member = dynamic_cast<const nodes::ClassMember*>(member.get());

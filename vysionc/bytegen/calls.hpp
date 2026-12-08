@@ -25,6 +25,8 @@ namespace vysionc
 
             // 'receiver' is required for an instance method (owner set, not static) and must be a
             // value already held in a temporary; it is passed as argument 0, before the others.
+std::optional<Value> Call_Constructor(LabelId label, const nodes::ConstructorDecl* declaration,
+                                           const std::vector<std::unique_ptr<nodes::Expr>>& args, const Value& receiver);
             std::optional<Value> Call_Function(const Symbol& target,
                                                const std::vector<const nodes::Expr*>& args,
                                                const nodes::node& origin,
@@ -40,8 +42,12 @@ namespace vysionc
                                                      const std::vector<const nodes::Expr*>& args);
             std::optional<Value> Call_Generator_Function(const Symbol& target, const nodes::FuncDecl& declaration,
                                                          const std::vector<const nodes::Expr*>& args);
+            // types/boxed_slots are optional: when given, member values passed to union parameters are boxed,
+            // and the frame slots that keep the boxes are reported so the caller can release them after the call.
             std::optional<std::vector<Value>> Evaluate_Arguments(const std::vector<const nodes::Expr*>& args,
-                                                                 const std::vector<TypeLayout>& expected);
+                                                                 const std::vector<TypeLayout>& expected,
+                                                                 const std::vector<TypeInfo>* types = nullptr,
+                                                                 std::vector<uint32_t>* boxed_slots = nullptr);
             std::vector<Reg> Save_Temporaries(const std::vector<Value>& arguments);
             // Copies the result from the given column (main for functions, next/main for syscalls).
             std::optional<Value> Collect_Result(const TypeLayout& result, const TypeInfo& result_type,

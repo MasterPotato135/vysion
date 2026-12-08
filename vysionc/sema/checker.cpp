@@ -1408,6 +1408,32 @@ namespace vysionc
             return;
         }
 
+        // cast<T>(union) recupera um tipo membro; cast<union>(valor) aceita um tipo membro.
+        if(kind == LexerIds::CAST && (Is_Union_Type(actual) || Is_Union_Type(to)))
+        {
+            if(Is_Union_Type(actual) && !Is_Union_Type(to))
+            {
+                bool member = false;
+                for(const TypeInfo& candidate : __Types.Union_Members(*actual.klass))
+                {
+                    member = member || candidate.Same_As(to);
+                }
+                if(!member)
+                {
+                    Error(DiagnosticKind::TYPE_MISMATCH, &origin, "cast",
+                          "'" + __Types.To_String(to) + "' não é um tipo membro da union '" +
+                          __Types.To_String(actual) + "'.");
+                }
+            }
+            else if(!Is_Union_Type(actual) && __Types.Convert(actual, to) == Conversion::Incompatible)
+            {
+                Error(DiagnosticKind::TYPE_MISMATCH, &origin, "cast",
+                      "O tipo '" + __Types.To_String(actual) + "' não é membro da union '" +
+                      __Types.To_String(to) + "'.");
+            }
+            return;
+        }
+
         if(kind == LexerIds::LOSS_CAST)
         {
             // loss_cast<T>(v) só faz sentido entre tipos numéricos.
@@ -1643,9 +1669,16 @@ namespace vysionc
             }
 
             case vysionc::AstIds::UNIONID_EXPR:
-                Analyze_Expression(static_cast<const nodes::UnionidExpr&>(expression).operand.get());
+            {
+                Expr_Result operand = Analyze_Expression(static_cast<const nodes::UnionidExpr&>(expression).operand.get());
+                if(!operand.type.is_unknown && !Is_Union_Type(operand.type))
+                {
+                    Error(DiagnosticKind::TYPE_MISMATCH, &expression, "unionid",
+                          "unionid exige uma union, mas recebeu '" + __Types.To_String(operand.type) + "'.");
+                }
                 result.is_rvalue = true;
                 break;
+            }
 
             case vysionc::AstIds::SIZEOF_EXPR:
             {

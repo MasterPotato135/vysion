@@ -10,6 +10,8 @@
 #include <bytegen/symbol.hpp>
 #include <sema/resolver.hpp>
 #include <sema/type_checker.hpp>
+#include <cstdint>
+#include <map>
 #include <string>
 
 namespace vysionc
@@ -33,6 +35,10 @@ namespace vysionc
             LabelTable labels;
             Emitter emitter;
             SymbolTable symbols;
+
+            // Compile-time identifier of a type, shared by typeid(T) and union tags. Ids start at 1; 0 means none.
+            uint32_t Type_Id(const TypeInfo& type);
+            std::map<std::string, uint32_t> type_ids;
 
             // Label of a function, created on first reference (supports forward calls).
             LabelId Function_Label(const Symbol& function);

@@ -53,11 +53,24 @@ expect_ok "new de classe com campos primitivos e referencia" \
   'public class Main { public int x; public char c; public char[] nome; public static void main() { Main o = new Main(); } }'
 expect_ok "new dentro de metodo de instancia" \
   'public class Main { public int x; public void f() { Main o = new Main(); } public static void main() { } }'
-expect_fail "new com construtor com argumentos -> nao suportado" \
-  'public class Main { public Main(int v) { } public static void main() { Main m = new Main(1); } }' \
-  "construtor com argumentos ainda não suportado"
-expect_fail "campo com inicializador -> nao suportado" \
-  'public class Main { public int x = 5; public static void main() { Main o = new Main(); } }' \
-  "inicializador de campo de instância ainda não suportado"
+expect_ok "construtor com argumentos chamado por new" \
+  'public class Main { public int x; public Main(int v) { } public static void main() { Main m = new Main(1); } }'
+expect_ok "inicializador de campo sem construtor declarado" \
+  'public class Main { public int x = 5; public static void main() { Main o = new Main(); } }'
+expect_ok "inicializador de campo com construtor declarado" \
+  'public class Main { public int x = 5; public Main(int v) { } public static void main() { Main o = new Main(2); } }'
+expect_ok "construtor = default com inicializador de campo" \
+  'public class Main { public int x = 5; public Main() = default; public static void main() { Main o = new Main(); } }'
+expect_ok "construtor com parametro padrao" \
+  'public class Main { public Main(int a, int b = 2) { } public static void main() { Main o = new Main(1); } }'
+expect_ok "instancia local copiada e reatribuida" \
+  'public class Main { public static void main() { Main m = new Main(); Main n = m; m = new Main(); } }'
+expect_ok "classe instanciada aninhada com construtor" \
+  'public class Main { public static void main() { Main.In m = new Main.In(1); } public class In { public In(int v) { } } }'
+expect_ok "classe de instancia aninhada" \
+  'public class Main { public static void main() { } public class In { public int x; } }'
+expect_fail "construtor com numero errado de argumentos" \
+  'public class Main { public Main(int v) { } public static void main() { Main m = new Main(); } }' \
+  "aceita 0 argumento"
 
 if [ "$fails" -eq 0 ]; then echo "ALL OK"; else echo "$fails FAILED"; exit 1; fi

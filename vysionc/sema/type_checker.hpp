@@ -73,6 +73,12 @@ namespace vysionc
         TypeInfo Unary(const TypeInfo& operand, LexerIds op, bool& valid) const;
 
         bool Is_Derived(const Symbol& derived, const Symbol& base) const;
+
+        // Member types of a union, resolved from the file scope where unions are declared.
+        std::vector<TypeInfo> Union_Members(const Symbol& union_symbol) const;
+
+        // Conversion of a non-union value into a union: exact or unique implicit member match.
+        Conversion Member_Conversion(const TypeInfo& from, const TypeInfo& to) const;
         std::string To_String(const TypeInfo& type) const;
 
     protected:
@@ -83,6 +89,9 @@ namespace vysionc
     };
 
     const char* Operator_Name(LexerIds op);
+
+    // True for a value of a union type (not a pointer, reference or array of one).
+    bool Is_Union_Type(const TypeInfo& type);
 
     // Width in bits of an integral primitive. Returns 0 for any other base type.
     // Widths and signedness follow the backend layout (bytecode/layout.cpp).

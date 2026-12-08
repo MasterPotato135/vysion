@@ -461,7 +461,8 @@ namespace vysionc
 
         if(from.is_null)
         {
-            return (to.pointers > 0 || to.arrays > 0 || to.klass) ? Conversion::Implicit : Conversion::Incompatible;
+            return (to.pointers > 0 || to.arrays > 0 || (to.klass && !Is_Union_Type(to))) ? Conversion::Implicit
+                                                                                          : Conversion::Incompatible;
         }
 
         if(from.Same_As(to))
@@ -489,6 +490,11 @@ namespace vysionc
                 return Conversion::Narrowing;
             }
             return Conversion::Implicit;
+        }
+
+        if(Is_Union_Type(to) && !Is_Union_Type(from))
+        {
+            return Member_Conversion(from, to);
         }
 
         if(from.klass && to.klass && from.pointers == 0 && to.pointers == 0 &&
@@ -728,5 +734,56 @@ namespace vysionc
             case LexerIds::OP_DECREMENT:        return "--";
             default:                            return "?";
         }
+    }
+}
+
+namespace vysionc
+{
+    bool Is_Union_Type(const TypeInfo& type)
+    {
+        return type.klass != nullptr && type.klass->kind == vysionc::AstIds::UNION_DECL &&
+               type.pointers == 0 && type.arrays == 0 && type.references == 0;
+    }
+
+    std::vector<TypeInfo> TypeChecker::Union_Members(const Symbol& union_symbol) const
+    {
+        std::vector<TypeInfo> members;
+        const auto* decl = static_cast<const nodes::UnionDecl*>(union_symbol.declaration);
+        if (decl == nullptr)
+        {
+            return members;
+        }
+        for (const auto& type : decl->types)
+        {
+            if (!type)
+            {
+                continue;
+            }
+            TypeInfo member = From_Type(*type);
+            if (!member.is_unknown)
+            {
+                members.push_back(member);
+            }
+        }
+        return members;
+    }
+
+    Conversion TypeChecker::Member_Conversion(const TypeInfo& from, const TypeInfo& to) const
+    {
+        // An exact member is preferred; otherwise the value must fit exactly one member implicitly.
+        int implicit_matches = 0;
+        for (const TypeInfo& member : Union_Members(*to.klass))
+        {
+            Conversion step = Convert(from, member);
+            if (step == Conversion::Exact)
+            {
+                return Conversion::Exact;
+            }
+            if (step == Conversion::Implicit)
+            {
+                ++implicit_matches;
+            }
+        }
+        return implicit_matches == 1 ? Conversion::Implicit : Conversion::Incompatible;
     }
 }

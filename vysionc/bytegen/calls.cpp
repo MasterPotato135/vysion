@@ -100,11 +100,13 @@ namespace vysionc
             // Omitted arguments receive the parameter's default value.
             std::vector<const nodes::Expr*> all = args;
             std::vector<TypeLayout> expected;
+            std::vector<TypeInfo> parameter_types;
             for (size_t i = 0; i < declaration->params.size(); ++i)
             {
                 const nodes::item& parameter = *declaration->params[i];
                 TypeInfo type = parameter.t ? ctx.types.From_Type(*parameter.t) : TypeInfo();
                 expected.push_back(Layout_Of(type));
+                parameter_types.push_back(type);
 
                 if (i >= args.size())
                 {
@@ -117,7 +119,9 @@ namespace vysionc
                 }
             }
 
-            std::optional<std::vector<Value>> evaluated = Evaluate_Arguments(all, expected);
+            std::vector<uint32_t> boxed_slots;
+            std::optional<std::vector<Value>> evaluated =
+                Evaluate_Arguments(all, expected, &parameter_types, &boxed_slots);
             if (!evaluated)
             {
                 return std::nullopt;
@@ -138,6 +142,19 @@ namespace vysionc
             __Fn.Temps().Release_All();
 
             __Fn.Emit().Emit(opcodes::call, {Operand::Label(ctx.Function_Label(target))});
+            // Union boxes passed as arguments are owned by this call: release them now that it returned.
+            for (uint32_t slot : boxed_slots)
+            {
+                std::optional<Value> box = __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                                Primitive_Layout(LexerIds::ULONG));
+                if (!box)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::loadlocal, {Operand::Register(box->reg), Operand::Word(slot)});
+                __Fn.Emit().Emit(opcodes::managed_release, {Operand::Register(box->reg)});
+                __Expr.Release(*box);
+            }
             if (!values.empty())
             {
                 __Fn.Emit().Emit(opcodes::stackfree, {Operand::Word(static_cast<uint32_t>(values.size() * kSlotBytes))});
@@ -151,7 +168,66 @@ namespace vysionc
             return Collect_Result(Layout_Of(return_type), return_type, saved, Column::Main);
         }
 
-        std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
+        std::optional<Value> CallGen::Call_Constructor(LabelId label, const nodes::ConstructorDecl* declaration,
+                                               const std::vector<std::unique_ptr<nodes::Expr>>& args,
+                                               const Value& receiver)
+{
+    Context& ctx = __Fn.Ctx();
+    const size_t total = declaration ? declaration->params.size() : 0;
+    if (args.size() > total)
+    {
+        ctx.Error("há mais argumentos do que parâmetros no construtor");
+        return std::nullopt;
+    }
+
+    // Missing trailing arguments are filled from the parameter default values.
+    std::vector<const nodes::Expr*> all;
+    for (const auto& argument : args)
+    {
+        all.push_back(argument.get());
+    }
+    std::vector<TypeLayout> expected;
+    for (size_t i = 0; i < total; ++i)
+    {
+        const nodes::item& parameter = *declaration->params[i];
+        TypeInfo type = ctx.types.From_Type(*parameter.t);
+        expected.push_back(Layout_Of(type));
+        if (i >= args.size())
+        {
+            if (!parameter.default_value)
+            {
+                ctx.Error("argumento ausente para '" + parameter.name + "' no construtor");
+                return std::nullopt;
+            }
+            all.push_back(parameter.default_value.get());
+        }
+    }
+
+    std::optional<std::vector<Value>> evaluated = Evaluate_Arguments(all, expected);
+    if (!evaluated)
+    {
+        return std::nullopt;
+    }
+
+    // The receiver (the new object) is argument 0; it is passed without transferring its reference.
+    std::vector<Value> values;
+    values.push_back(receiver);
+    values.insert(values.end(), evaluated->begin(), evaluated->end());
+
+    std::vector<Reg> saved = Save_Temporaries(values);
+    for (const Value& value : values)
+    {
+        __Fn.Emit().Emit(opcodes::push, {Operand::Register(value.reg)});
+    }
+    __Fn.Temps().Release_All();
+    __Fn.Emit().Emit(opcodes::call, {Operand::Label(label)});
+    __Fn.Emit().Emit(opcodes::stackfree, {Operand::Word(values.size() * kSlotBytes)});
+
+    TypeInfo void_type = TypeInfo::Primitive(LexerIds::VOID);
+    return Collect_Result(Primitive_Layout(LexerIds::VOID), void_type, saved, Column::Main);
+}
+
+std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                                                               const nodes::FuncDecl& declaration,
                                                               const std::vector<const nodes::Expr*>& args)
         {
@@ -578,7 +654,9 @@ namespace vysionc
         }
 
         std::optional<std::vector<Value>> CallGen::Evaluate_Arguments(const std::vector<const nodes::Expr*>& args,
-                                                                      const std::vector<TypeLayout>& expected)
+                                                                      const std::vector<TypeLayout>& expected,
+                                                                      const std::vector<TypeInfo>* types,
+                                                                      std::vector<uint32_t>* boxed_slots)
         {
             std::vector<Value> values;
             for (size_t i = 0; i < args.size(); ++i)
@@ -587,6 +665,24 @@ namespace vysionc
                 if (!value)
                 {
                     return std::nullopt;
+                }
+                if (types != nullptr && i < types->size() && Is_Union_Type((*types)[i]) &&
+                    !Is_Union_Type(value->type))
+                {
+                    std::optional<Value> boxed = __Expr.Box_Union(*value, (*types)[i]);
+                    if (!boxed)
+                    {
+                        return std::nullopt;
+                    }
+                    if (boxed_slots != nullptr)
+                    {
+                        // The box must outlive the call: keep its reference in the frame until it is released.
+                        uint32_t slot = __Fn.Frame().Allocate(8, 8);
+                        __Fn.Emit().Emit(opcodes::storelocal, {Operand::Word(slot), Operand::Register(boxed->reg)});
+                        boxed_slots->push_back(slot);
+                    }
+                    values.push_back(*boxed);
+                    continue;
                 }
                 if (i < expected.size())
                 {
@@ -648,7 +744,8 @@ namespace vysionc
             Value value;
             value.type = result_type;
             value.layout = result;
-            value.owns_managed_reference = result_type.is_promise || Is_Managed_Char_Array(result_type);
+            value.owns_managed_reference = result_type.is_promise || Is_Managed_Char_Array(result_type) ||
+                                           Is_Managed_Instance(result_type);
 
             if (result.Is_Void() || result.size == 0)
             {

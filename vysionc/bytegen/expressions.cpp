@@ -351,6 +351,30 @@ namespace vysionc
             {
                 return Postfix(*postfix);
             }
+            if (const auto* unionid = dynamic_cast<const nodes::UnionidExpr*>(&expr))
+            {
+                std::optional<Value> operand = Generate(*unionid->operand);
+                if (!operand)
+                {
+                    return std::nullopt;
+                }
+                if (!Is_Union_Type(operand->type))
+                {
+                    __Fn.Ctx().Error("unionid exige uma union");
+                    Release(*operand);
+                    return std::nullopt;
+                }
+                return Union_Id(std::move(*operand));
+            }
+            if (const auto* typeid_expr = dynamic_cast<const nodes::TypeidExpr*>(&expr))
+            {
+                if (!typeid_expr->type)
+                {
+                    __Fn.Ctx().Error("typeid sem tipo ainda não suportado pelo gerador de bytecode");
+                    return std::nullopt;
+                }
+                return Typeid_Of(__Fn.Ctx().types.From_Type(*typeid_expr->type));
+            }
             if (const auto* cast = dynamic_cast<const nodes::CastExpr*>(&expr))
             {
                 return Cast(*cast);
@@ -519,106 +543,163 @@ namespace vysionc
             return tuple;
         }
 
-        // Heap size of a class instance: its instance fields in declaration order, each aligned,
-        // and the total rounded to 8 bytes. Fields the generator does not emit yet fail here.
-        static bool Instance_Size(Context& ctx, const Symbol& klass, uint32_t& size)
+        // Field offsets are assigned in declaration order, each aligned to its own alignment.
+        bool Instance_Layout(Context& ctx, const Symbol& klass, std::vector<InstanceField>& fields, uint32_t& size)
         {
             size = 0;
+            fields.clear();
             const nodes::ClassDecl* decl = klass.Class();
             if (decl == nullptr || !decl->body)
             {
                 return true;
             }
+
             for (const auto& member : decl->body->members)
             {
-                const auto* class_member = dynamic_cast<const nodes::ClassMember*>(member.get());
-                if (class_member == nullptr || !class_member->member)
+                if (!member || member->id != vysionc::AstIds::FIELD_DECL)
                 {
                     continue;
                 }
-                const auto* field = dynamic_cast<const nodes::FieldDecl*>(class_member->member.get());
-                if (field == nullptr || field->is_static)
+                const auto& field = static_cast<const nodes::FieldDecl&>(*member);
+                if (field.is_static)
                 {
                     continue;
                 }
-                if (field->init)
+                if (!field.type)
                 {
-                    ctx.Error("inicializador de campo de instância ainda não suportado: " + field->name);
+                    ctx.Error("campo sem tipo: " + field.name);
                     return false;
                 }
-                if (!field->type)
+                TypeLayout layout = Layout_Of(ctx.types.From_Type(*field.type));
+                if (layout.size == 0 || layout.align == 0)
                 {
-                    ctx.Error("campo sem tipo: " + field->name);
+                    ctx.Error("tipo de campo ainda não suportado: " + field.name);
                     return false;
                 }
-                TypeLayout layout = Layout_Of(ctx.types.From_Type(*field->type));
-                if (layout.Is_Void() || layout.klass == ValueClass::Aggregate || layout.align == 0)
-                {
-                    ctx.Error("tipo de campo ainda não suportado: " + field->name);
-                    return false;
-                }
-                size = (size + layout.align - 1) / layout.align * layout.align + layout.size;
+                uint32_t offset = (size + layout.align - 1) / layout.align * layout.align;
+                InstanceField entry;
+                entry.field = &field;
+                entry.offset = offset;
+                entry.layout = layout;
+                fields.push_back(entry);
+                size = offset + layout.size;
             }
+
             size = (size + 7) / 8 * 8;
             return true;
+        }
+
+        // Picks the first constructor whose parameters accept the given argument count.
+        static const Symbol* Select_Constructor(const std::vector<Symbol*>& constructors, size_t argc)
+        {
+            for (const Symbol* candidate : constructors)
+            {
+                if (candidate == nullptr || candidate->declaration == nullptr)
+                {
+                    continue;
+                }
+                const auto* declaration = static_cast<const nodes::ConstructorDecl*>(candidate->declaration);
+                size_t required = 0;
+                for (const auto& parameter : declaration->params)
+                {
+                    if (!parameter->default_value)
+                    {
+                        ++required;
+                    }
+                }
+                if (argc >= required && argc <= declaration->params.size())
+                {
+                    return candidate;
+                }
+            }
+            return nullptr;
         }
 
         std::optional<Value> ExpressionGen::New_Object(const nodes::NewExpr& expr)
         {
             Context& ctx = __Fn.Ctx();
-            TypeInfo type = expr.type ? ctx.types.From_Type(*expr.type) : TypeInfo();
-            if (type.klass == nullptr || type.is_unknown || type.pointers > 0 || type.arrays > 0)
+            TypeInfo type = ctx.types.From_Type(*expr.type);
+            if (!type.klass || type.is_unknown)
             {
-                ctx.Error("new só é gerado para instâncias de classe");
+                ctx.Error("new de tipo desconhecido");
                 return std::nullopt;
             }
             if (type.klass->is_static_class)
             {
-                ctx.Error("classe estática não pode ser instanciada: " + type.klass->name);
+                ctx.Error("não é possível criar instância de classe estática: " + type.klass->name);
                 return std::nullopt;
             }
 
-            // Only the implicit or '= default' constructor can run for now.
-            bool trivial_constructor = true;
-            if (type.klass->body)
+            std::vector<InstanceField> fields;
+            uint32_t size = 0;
+            if (!Instance_Layout(ctx, *type.klass, fields, size))
             {
-                for (Symbol* constructor : type.klass->body->Find_Local("<constructor>"))
+                return std::nullopt;
+            }
+            bool has_initializers = false;
+            for (const InstanceField& entry : fields)
+            {
+                if (entry.field->init)
                 {
-                    const auto* declaration = constructor->declaration
-                        ? static_cast<const nodes::ConstructorDecl*>(constructor->declaration)
-                        : nullptr;
-                    if (declaration == nullptr || !declaration->is_default)
-                    {
-                        trivial_constructor = false;
-                    }
+                    has_initializers = true;
                 }
             }
-            if (!expr.args.empty() || !trivial_constructor)
+
+            // Constructor selection: a declared constructor, or the implicit one when fields have initializers.
+            std::vector<Symbol*> constructors;
+            if (type.klass->body)
             {
-                ctx.Error("construtor com argumentos ainda não suportado pelo gerador de bytecode: " +
-                          type.klass->name);
+                constructors = type.klass->body->Find_Local("<constructor>");
+            }
+            const Symbol* constructor = Select_Constructor(constructors, expr.args.size());
+            if (!constructors.empty() && constructor == nullptr)
+            {
+                ctx.Error("nenhum construtor de '" + type.klass->name + "' aceita " +
+                          std::to_string(expr.args.size()) + " argumento(s)");
                 return std::nullopt;
             }
-
-            uint32_t size = 0;
-            if (!Instance_Size(ctx, *type.klass, size))
+            if (constructors.empty() && !expr.args.empty())
             {
+                ctx.Error("classe sem construtor declarado não aceita argumentos: " + type.klass->name);
                 return std::nullopt;
             }
 
             std::optional<Reg> reg = __Fn.Temps().Acquire(8, false);
             if (!reg)
             {
-                ctx.Error("sem registrador temporário para new");
                 return std::nullopt;
             }
             __Fn.Emit().Emit(opcodes::obj_new, {Operand::Register(*reg), Operand::Immediate(size)});
 
+            // The new object carries one owned reference, which is transferred to the local that stores it.
             Value result;
             result.reg = *reg;
             result.type = type;
             result.layout = Pointer_Layout();
             result.owned = true;
+            result.owns_managed_reference = true;
+
+            if (constructor != nullptr || has_initializers)
+            {
+                if (__Calls == nullptr)
+                {
+                    ctx.Error("new sem gerador de chamadas");
+                    return std::nullopt;
+                }
+                Value receiver = result;
+                receiver.owns_managed_reference = false;
+                LabelId label = constructor != nullptr ? ctx.Function_Label(*constructor)
+                                                       : Implicit_Constructor_Label(ctx, *type.klass);
+                const nodes::ConstructorDecl* declaration =
+                    constructor != nullptr ? static_cast<const nodes::ConstructorDecl*>(constructor->declaration)
+                                           : nullptr;
+                std::optional<Value> done = __Calls->Call_Constructor(label, declaration, expr.args, receiver);
+                if (!done)
+                {
+                    return std::nullopt;
+                }
+                Release(*done);
+            }
             return result;
         }
 
@@ -780,7 +861,7 @@ namespace vysionc
                     __Fn.Emit().Emit(opcodes::task_retain, {Operand::Register(value->reg)});
                     value->owns_managed_reference = true;
                 }
-                else if (Is_Managed_Char_Array(local->type))
+                else if (Is_Managed_Char_Array(local->type) || Is_Managed_Instance(local->type))
                 {
                     __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(value->reg)});
                     value->owns_managed_reference = true;
@@ -884,6 +965,16 @@ namespace vysionc
         {
             if (LocalVariable* local = __Fn.Locals().Find(name))
             {
+                // A member value stored in a union local is boxed first; the local takes the box's reference.
+                if (Is_Union_Type(local->type) && !Is_Union_Type(value.type))
+                {
+                    std::optional<Value> boxed = Box_Union(value, local->type);
+                    if (!boxed)
+                    {
+                        return false;
+                    }
+                    value = *boxed;
+                }
                 TypeLayout target_layout = local->type.is_atomic && local->type.atomic_value
                                                ? Layout_Of(*local->type.atomic_value)
                                                : local->layout;
@@ -921,7 +1012,7 @@ namespace vysionc
                     __Fn.Emit().Emit(opcodes::task_release, {Operand::Register(previous->reg)});
                     Release(*previous);
                 }
-                else if (Is_Managed_Char_Array(local->type) && local->is_initialized)
+                else if ((Is_Managed_Char_Array(local->type) || local->owns_instance) && local->is_initialized)
                 {
                     std::optional<Value> previous = Acquire_Value(local->type, local->layout);
                     if (!previous)
@@ -1658,6 +1749,14 @@ namespace vysionc
             {
                 return std::nullopt;
             }
+            if (Is_Union_Type(operand->type) && !Is_Union_Type(target))
+            {
+                return Union_Member(*operand, target);
+            }
+            if (Is_Union_Type(target) && !Is_Union_Type(operand->type))
+            {
+                return Box_Union(*operand, target);
+            }
             std::optional<Value> converted = Convert(*operand, Layout_Of(target));
             if (!converted)
             {
@@ -1665,6 +1764,185 @@ namespace vysionc
             }
             converted->type = target;
             return converted;
+        }
+    }
+}
+
+namespace vysionc
+{
+    namespace bytegen
+    {
+        namespace
+        {
+            constexpr int64_t kUnionBlockBytes = 16;   // tag (8) + payload (8)
+            constexpr int32_t kUnionTagOffset = 0;
+            constexpr int32_t kUnionPayloadOffset = 8;
+        }
+
+        // Reads one 8-byte field of a union block. Does not release the union value.
+        std::optional<Value> ExpressionGen::Union_Field(Value union_value, int32_t offset, const TypeInfo& type)
+        {
+            std::optional<Value> field = Acquire_Value(type, Primitive_Layout(LexerIds::ULONG));
+            if (!field)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::getfield, {Operand::Register(field->reg), Operand::Register(union_value.reg),
+                                                 Operand::Word(static_cast<uint32_t>(offset))});
+            return field;
+        }
+
+        std::optional<Value> ExpressionGen::Typeid_Of(const TypeInfo& type)
+        {
+            std::optional<Value> id = Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG), Primitive_Layout(LexerIds::ULONG));
+            if (!id)
+            {
+                return std::nullopt;
+            }
+            uint32_t type_id = __Fn.Ctx().Type_Id(type);
+            __Fn.Emit().Emit(opcodes::movi, {Operand::Register(id->reg), Operand::Immediate(type_id)});
+            return id;
+        }
+
+        std::optional<Value> ExpressionGen::Union_Id(Value union_value)
+        {
+            std::optional<Value> tag = Union_Field(union_value, kUnionTagOffset, TypeInfo::Primitive(LexerIds::ULONG));
+            Release(union_value);
+            return tag;
+        }
+
+        // Stores a member value in a new union block. The member is chosen by exact type, or by the
+        // only member that accepts the value implicitly.
+        std::optional<Value> ExpressionGen::Box_Union(Value value, const TypeInfo& union_type)
+        {
+            Context& ctx = __Fn.Ctx();
+            std::vector<TypeInfo> members = ctx.types.Union_Members(*union_type.klass);
+
+            const TypeInfo* chosen = nullptr;
+            for (const TypeInfo& member : members)
+            {
+                if (value.type.Same_As(member))
+                {
+                    chosen = &member;
+                    break;
+                }
+            }
+            if (chosen == nullptr)
+            {
+                const TypeInfo* implicit = nullptr;
+                int matches = 0;
+                for (const TypeInfo& member : members)
+                {
+                    if (ctx.types.Convert(value.type, member) == Conversion::Implicit)
+                    {
+                        implicit = &member;
+                        ++matches;
+                    }
+                }
+                chosen = matches == 1 ? implicit : nullptr;
+            }
+            if (chosen == nullptr)
+            {
+                ctx.Error("valor não pertence à union '" + union_type.klass->name + "'");
+                Release(value);
+                return std::nullopt;
+            }
+
+            TypeLayout member_layout = Layout_Of(*chosen);
+            if (!member_layout.Is_Scalar() || member_layout.klass == ValueClass::Float || member_layout.size > 8)
+            {
+                ctx.Error("membro de union ainda não suportado pelo backend: " + ctx.types.To_String(*chosen));
+                Release(value);
+                return std::nullopt;
+            }
+
+            std::optional<Value> payload = Convert(value, member_layout);
+            if (!payload)
+            {
+                return std::nullopt;
+            }
+            if (member_layout.size < 8)
+            {
+                payload = Convert(*payload, Primitive_Layout(LexerIds::LONG));
+                if (!payload)
+                {
+                    return std::nullopt;
+                }
+            }
+
+            std::optional<Reg> block = __Fn.Temps().Acquire(8, false);
+            if (!block)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::obj_new, {Operand::Register(*block), Operand::Immediate(kUnionBlockBytes)});
+
+            std::optional<Value> tag = Typeid_Of(*chosen);
+            if (!tag)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::setfield, {Operand::Register(*block), Operand::Word(kUnionTagOffset),
+                                                 Operand::Register(tag->reg)});
+            __Fn.Emit().Emit(opcodes::setfield, {Operand::Register(*block), Operand::Word(kUnionPayloadOffset),
+                                                 Operand::Register(payload->reg)});
+            Release(*tag);
+            Release(*payload);
+
+            Value result;
+            result.reg = *block;
+            result.type = union_type;
+            result.layout = Pointer_Layout();
+            result.owned = true;
+            result.owns_managed_reference = true;
+            return result;
+        }
+
+        // cast<T>(union): the block's tag must name T; otherwise the program ends with code 1.
+        // Registers are reused so that a cast needs at most three live temporaries at once.
+        std::optional<Value> ExpressionGen::Union_Member(Value union_value, const TypeInfo& member)
+        {
+            Context& ctx = __Fn.Ctx();
+            Emitter& emitter = __Fn.Emit();
+
+            std::optional<Value> tag = Union_Field(union_value, kUnionTagOffset, TypeInfo::Primitive(LexerIds::ULONG));
+            if (!tag)
+            {
+                Release(union_value);
+                return std::nullopt;
+            }
+            std::optional<Value> expected = Typeid_Of(member);
+            if (!expected)
+            {
+                Release(*tag);
+                Release(union_value);
+                return std::nullopt;
+            }
+
+            LabelId match = ctx.labels.Create("union.match");
+            emitter.Emit(opcodes::cmpeq, {Operand::Register(tag->reg), Operand::Register(expected->reg)});
+            emitter.Emit(opcodes::test, {Operand::Register(tag->reg)});
+            Release(*tag);
+            // The expected id is no longer needed: its register holds the exit code on the mismatch path.
+            emitter.Emit(opcodes::jnz, {Operand::Label(match)});
+            emitter.Emit(opcodes::movi, {Operand::Register(expected->reg), Operand::Immediate(1)});
+            emitter.Emit(opcodes::exit, {Operand::Register(expected->reg)});
+            Release(*expected);
+            emitter.Bind(match);
+
+            std::optional<Value> payload = Union_Field(union_value, kUnionPayloadOffset, TypeInfo::Primitive(LexerIds::ULONG));
+            Release(union_value);
+            if (!payload)
+            {
+                return std::nullopt;
+            }
+            std::optional<Value> result = Convert(*payload, Layout_Of(member));
+            if (!result)
+            {
+                return std::nullopt;
+            }
+            result->type = member;
+            return result;
         }
     }
 }

@@ -733,6 +733,14 @@ namespace vysionc
                     break;
                 }
 
+                case vysionc::AstIds::CLASS_DECL:
+                {
+                    // A nested class with instances: declared in the outer class scope like a static one.
+                    const auto& nested = static_cast<const nodes::ClassDecl&>(inner);
+                    Declare_Class(nested, inner, *body, false, class_symbol, class_member.access);
+                    break;
+                }
+
                 case vysionc::AstIds::STATIC_CLASS_DECL:
                 {
                     const auto& nested = static_cast<const nodes::StaticClassDecl&>(inner);
