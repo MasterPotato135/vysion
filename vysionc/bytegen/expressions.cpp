@@ -584,6 +584,11 @@ namespace vysionc
                 Release(item);
             }
             value.items.clear();
+            if (value.owns_managed_reference && value.reg != Reg::None)
+            {
+                __Fn.Emit().Emit(opcodes::task_release, {Operand::Register(value.reg)});
+                value.owns_managed_reference = false;
+            }
             if (value.owned)
             {
                 __Fn.Temps().Release(value.reg);
@@ -650,6 +655,11 @@ namespace vysionc
                 }
                 __Fn.Emit().Emit(opcodes::loadlocal,
                                  {Operand::Register(value->reg), Operand::Word(local->frame_offset)});
+                if (local->type.is_promise)
+                {
+                    __Fn.Emit().Emit(opcodes::task_retain, {Operand::Register(value->reg)});
+                    value->owns_managed_reference = true;
+                }
                 return value;
             }
 
@@ -685,6 +695,11 @@ namespace vysionc
                 }
                 __Fn.Emit().Emit(opcodes::ld, {Operand::Register(value->reg),
                                                Operand::Reference(SectionKind::Data, info->data_offset)});
+                if (type.is_promise)
+                {
+                    __Fn.Emit().Emit(opcodes::task_retain, {Operand::Register(value->reg)});
+                    value->owns_managed_reference = true;
+                }
                 return value;
             }
 
@@ -764,8 +779,22 @@ namespace vysionc
                 {
                     local->type = value.type;
                 }
+                if (local->type.is_promise && local->is_initialized)
+                {
+                    std::optional<Value> previous = Acquire_Value(local->type, local->layout);
+                    if (!previous)
+                    {
+                        return false;
+                    }
+                    __Fn.Emit().Emit(opcodes::loadlocal,
+                                     {Operand::Register(previous->reg), Operand::Word(local->frame_offset)});
+                    __Fn.Emit().Emit(opcodes::task_release, {Operand::Register(previous->reg)});
+                    Release(*previous);
+                }
                 __Fn.Emit().Emit(opcodes::storelocal,
                                  {Operand::Word(local->frame_offset), Operand::Register(value.reg)});
+                local->is_initialized = true;
+                value.owns_managed_reference = false;
                 return true;
             }
 
@@ -797,6 +826,7 @@ namespace vysionc
                 }
                 __Fn.Emit().Emit(opcodes::wr, {Operand::Reference(SectionKind::Data, info->data_offset),
                                                Operand::Register(value.reg)});
+                value.owns_managed_reference = false;
                 return true;
             }
 
@@ -1118,7 +1148,10 @@ namespace vysionc
             {
                 return std::nullopt;
             }
-            Value result = *rhs;
+            Value result = std::move(*rhs);
+            rhs->reg = Reg::None;
+            rhs->owned = false;
+            rhs->owns_managed_reference = false;
 
             if (expr.op != Op::OP_ASSIGN)
             {
@@ -1141,9 +1174,29 @@ namespace vysionc
                 result = *combined;
             }
 
+            bool promise_target = false;
+            if (LocalVariable* local = __Fn.Locals().Find(name))
+            {
+                promise_target = local->type.is_promise;
+            }
+            else
+            {
+                const Symbol* symbol = nullptr;
+                if (Find_Global(name, &symbol) != nullptr && symbol != nullptr)
+                {
+                    promise_target = __Fn.Ctx().types.From_Symbol(*symbol).is_promise;
+                }
+            }
+
             if (!Store_Variable(name, result, expr))
             {
+                Release(result);
                 return std::nullopt;
+            }
+            if (promise_target)
+            {
+                Release(result);
+                return Load_Variable(name, expr);
             }
             return result;
         }

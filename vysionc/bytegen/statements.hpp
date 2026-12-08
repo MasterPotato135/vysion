@@ -17,6 +17,7 @@ namespace vysionc
 
             bool Emit_Block(const nodes::Block& block);
             bool Emit_Statement(const nodes::node& statement);
+            bool Emit_Cleanup(size_t from_depth);
 
         private:
             bool Emit_If(const nodes::IfStatement& statement);

@@ -16,6 +16,7 @@ namespace vysionc
         {
             LabelId continue_label = kInvalidLabel;
             LabelId break_label = kInvalidLabel;
+            size_t scope_depth = 0;
         };
 
         // State of a function being generated.

@@ -135,7 +135,7 @@ namespace vysionc
             fn.Set_Async(function.is_async);
             fn.Locals().Push();
             uint32_t async_context_offset = 0;
-            if (async_char_array)
+            if (function.is_async)
             {
                 async_context_offset = fn.Frame().Allocate(8, 8);
                 emitter.Emit(opcodes::async_context, {Operand::Word(async_context_offset)});
@@ -152,6 +152,7 @@ namespace vysionc
                 ok = statements.Emit_Block(*function.body);
             }
 
+            ok = statements.Emit_Cleanup(0) && ok;
             fn.Locals().Pop();
             emitter.Bind(exit);
             if (async_char_array)
@@ -163,6 +164,10 @@ namespace vysionc
             {
                 emitter.Emit(opcodes::movi,
                              {Operand::Register(Return_Register(4, false)), Operand::Immediate(0)});
+            }
+            if (function.is_async)
+            {
+                emitter.Emit(opcodes::task_worker_release, {Operand::Word(async_context_offset)});
             }
             emitter.Emit(opcodes::leave);
             emitter.Emit(function.is_async ? opcodes::async_ret : opcodes::ret);
@@ -194,6 +199,7 @@ namespace vysionc
                 fn.Locals().Declare("this", self_offset, self_layout, self_type);
                 __Context.emitter.Emit(opcodes::arg, {Operand::Register(self_reg), Operand::Word(0)});
                 __Context.emitter.Emit(opcodes::storelocal, {Operand::Word(self_offset), Operand::Register(self_reg)});
+                fn.Locals().Find("this")->is_initialized = true;
             }
 
             for (size_t i = 0; i < function.params.size(); ++i)
@@ -235,6 +241,7 @@ namespace vysionc
                 }
                 __Context.emitter.Emit(opcodes::storelocal,
                                        {Operand::Word(offset), Operand::Register(reg)});
+                local.is_initialized = true;
             }
             return true;
         }

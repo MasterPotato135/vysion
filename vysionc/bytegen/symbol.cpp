@@ -64,6 +64,24 @@ namespace vysionc
             return nullptr;
         }
 
+        std::vector<const LocalVariable*> LocalScopes::In_Destruction_Order(size_t from_depth) const
+        {
+            std::vector<const LocalVariable*> variables;
+            if (from_depth >= __Scopes.size())
+            {
+                return variables;
+            }
+
+            for (size_t scope = __Scopes.size(); scope-- > from_depth;)
+            {
+                for (auto variable = __Scopes[scope].rbegin(); variable != __Scopes[scope].rend(); ++variable)
+                {
+                    variables.push_back(variable->get());
+                }
+            }
+            return variables;
+        }
+
         size_t LocalScopes::Depth() const
         {
             return __Scopes.size();

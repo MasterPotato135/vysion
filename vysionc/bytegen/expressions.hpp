@@ -25,6 +25,7 @@ namespace vysionc
             TypeInfo type;
             TypeLayout layout;
             bool owned = false;
+            bool owns_managed_reference = false;
             std::vector<Value> items;
         };
 

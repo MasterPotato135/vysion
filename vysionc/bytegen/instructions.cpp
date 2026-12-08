@@ -142,6 +142,8 @@ namespace vysionc
                 set({opcodes::task_getarg}, {R, R, W});
                 set({opcodes::task_await, opcodes::task_await_ptr}, {R, R});
                 set({opcodes::task_input_create}, {R});
+                set({opcodes::task_retain, opcodes::task_release}, {R});
+                set({opcodes::task_worker_release}, {W});
                 set({opcodes::async_context}, {W});
                 set({opcodes::async_result}, {W, R});
                 set({opcodes::atomic_loadr}, {R, R});

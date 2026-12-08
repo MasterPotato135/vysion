@@ -67,6 +67,10 @@ namespace vysionc
                 bool Emit_Await(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Task_Await(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Task_Await_Pointer(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Task_Retain(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Task_Release(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Task_Worker_Release(uint32_t index, const std::vector<DecodedOperand>& operands);
+                void Emit_Task_Reference_Drop(uint32_t index, Gpr task);
                 bool Emit_Task_Input_Worker();
                 void Emit_Abort_If_Zero(Gpr value, uint32_t owner);
                 void Emit_Abort_If_Equal(Gpr value, int32_t expected, uint32_t owner);

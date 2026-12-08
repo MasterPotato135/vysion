@@ -54,6 +54,7 @@ namespace vysionc
             TypeLayout layout;
             TypeInfo type;
             bool is_reference = false;
+            bool is_initialized = false;
         };
 
         // Stack of block scopes. Lookup goes from the innermost scope outward.
@@ -65,6 +66,7 @@ namespace vysionc
             LocalVariable& Declare(const std::string& name, uint32_t frame_offset,
                                    const TypeLayout& layout, const TypeInfo& type);
             LocalVariable* Find(const std::string& name) const;
+            std::vector<const LocalVariable*> In_Destruction_Order(size_t from_depth) const;
             size_t Depth() const;
 
         private:

@@ -13,6 +13,7 @@ namespace vysionc
 
         bool StatementGen::Emit_Block(const nodes::Block& block)
         {
+            const size_t scope_depth = __Fn.Locals().Depth();
             __Fn.Locals().Push();
             uint32_t mark = __Fn.Frame().Mark();
 
@@ -25,9 +26,32 @@ namespace vysionc
                 }
             }
 
+            ok = Emit_Cleanup(scope_depth) && ok;
             __Fn.Locals().Pop();
             __Fn.Frame().Restore(mark);
             return ok;
+        }
+
+        bool StatementGen::Emit_Cleanup(size_t from_depth)
+        {
+            for (const LocalVariable* local : __Fn.Locals().In_Destruction_Order(from_depth))
+            {
+                if (!local->is_initialized || !local->type.is_promise)
+                {
+                    continue;
+                }
+
+                std::optional<Value> value = __Expr.Acquire_Value(local->type, local->layout);
+                if (!value)
+                {
+                    return false;
+                }
+                __Fn.Emit().Emit(opcodes::loadlocal,
+                                 {Operand::Register(value->reg), Operand::Word(local->frame_offset)});
+                __Fn.Emit().Emit(opcodes::task_release, {Operand::Register(value->reg)});
+                __Expr.Release(*value);
+            }
+            return true;
         }
 
         bool StatementGen::Emit_Statement(const nodes::node& statement)
@@ -151,7 +175,7 @@ namespace vysionc
                 return false;
             }
 
-            __Fn.Loops().push_back(LoopLabels{head, end});
+            __Fn.Loops().push_back(LoopLabels{head, end, __Fn.Locals().Depth()});
             bool ok = statement.body ? Emit_Block(*statement.body) : true;
             __Fn.Loops().pop_back();
 
@@ -205,6 +229,7 @@ namespace vysionc
             {
                 __Fn.Locals().Declare(statement.var_name, index, layout, type);
             }
+            const size_t loop_scope_depth = __Fn.Locals().Depth();
 
             LabelId head = ctx.labels.Create("for.head");
             LabelId next = ctx.labels.Create("for.next");
@@ -225,7 +250,7 @@ namespace vysionc
             __Expr.Release(*current);
             __Expr.Release(*bound);
 
-            __Fn.Loops().push_back(LoopLabels{next, end});
+            __Fn.Loops().push_back(LoopLabels{next, end, loop_scope_depth});
             bool ok = statement.body ? Emit_Block(*statement.body) : true;
             __Fn.Loops().pop_back();
 
@@ -278,6 +303,7 @@ namespace vysionc
                 }
                 emitter.Emit(opcodes::mov, {Operand::Register(Return_Register(layout.size, layout.is_signed)),
                                             Operand::Register(converted->reg)});
+                converted->owns_managed_reference = false;
                 __Expr.Release(*converted);
             }
             else if (!layout.Is_Void())
@@ -286,6 +312,10 @@ namespace vysionc
                 return false;
             }
 
+            if (!Emit_Cleanup(0))
+            {
+                return false;
+            }
             emitter.Emit(opcodes::jmp, {Operand::Label(__Fn.Exit_Label())});
             return true;
         }
@@ -298,6 +328,10 @@ namespace vysionc
                 return false;
             }
             const LoopLabels& loop = __Fn.Loops().back();
+            if (!Emit_Cleanup(loop.scope_depth))
+            {
+                return false;
+            }
             __Fn.Emit().Emit(opcodes::jmp, {Operand::Label(is_break ? loop.break_label : loop.continue_label)});
             return true;
         }
@@ -338,6 +372,17 @@ namespace vysionc
             __Fn.Locals().Declare(variable.name, offset, layout, type);
             if (!variable.init)
             {
+                if (type.is_promise)
+                {
+                    std::optional<Value> zero = __Expr.Immediate(0, type);
+                    if (!zero)
+                    {
+                        return false;
+                    }
+                    bool ok = __Expr.Store_Variable(variable.name, *zero, variable);
+                    __Expr.Release(*zero);
+                    return ok;
+                }
                 return true;
             }
 

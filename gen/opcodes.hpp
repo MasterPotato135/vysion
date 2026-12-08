@@ -826,6 +826,9 @@ enum class opcodes : uint16_t
     atomic_storer,
     atomic_addr,
     atomic_subr,
+    task_retain,
+    task_release,
+    task_worker_release,
 
     opcode_count,
 };

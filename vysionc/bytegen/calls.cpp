@@ -241,6 +241,10 @@ namespace vysionc
                 {
                     return std::nullopt;
                 }
+                if (parameter.t && ctx.types.From_Type(*parameter.t).is_promise)
+                {
+                    value->owns_managed_reference = false;
+                }
                 __Fn.Emit().Emit(opcodes::push, {Operand::Register(value->reg)});
                 __Expr.Release(*value);
             }
@@ -258,6 +262,7 @@ namespace vysionc
             {
                 return std::nullopt;
             }
+            promise->owns_managed_reference = true;
 
             Emitter& emitter = __Fn.Emit();
             emitter.Emit(opcodes::task_create,
@@ -297,6 +302,7 @@ namespace vysionc
                     __Fn.Ctx().Error("sem registrador para iniciar leitura assíncrona do console");
                     return std::nullopt;
                 }
+                task->owns_managed_reference = true;
                 __Fn.Emit().Emit(opcodes::task_input_create, {Operand::Register(task->reg)});
                 __Fn.Emit().Emit(opcodes::task_start, {Operand::Register(task->reg)});
 
@@ -537,6 +543,7 @@ namespace vysionc
             Value value;
             value.type = result_type;
             value.layout = result;
+            value.owns_managed_reference = result_type.is_promise;
 
             if (result.Is_Void() || result.size == 0)
             {
