@@ -93,6 +93,7 @@ namespace vysionc
                 set({opcodes::callri}, {R, W});
                 set({opcodes::fnptr, opcodes::thread_create}, {R, L});
                 set({opcodes::task_create}, {R, L, W});
+                set({opcodes::generator_create}, {R, L, W});
 
                 // Stack and function frame
                 set({opcodes::push, opcodes::pop, opcodes::get, opcodes::retr}, {R});
@@ -146,6 +147,9 @@ namespace vysionc
                 set({opcodes::task_worker_release}, {W});
                 set({opcodes::async_context}, {W});
                 set({opcodes::async_result}, {W, R});
+                set({opcodes::generator_context, opcodes::generator_done}, {W});
+                set({opcodes::generator_arg, opcodes::generator_cancelled}, {R, W});
+                set({opcodes::generator_yield}, {R, R, W});
                 set({opcodes::atomic_loadr}, {R, R});
                 set({opcodes::atomic_storer}, {R, R});
                 set({opcodes::atomic_addr, opcodes::atomic_subr}, {R, R, R});

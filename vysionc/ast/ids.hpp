@@ -56,6 +56,7 @@ namespace vysionc
         MATCH_CASE,
         RETURN_STATEMENT,
         YIELD_STATEMENT,
+        YIELD_WHEN_STATEMENT,
         BREAK_STATEMENT,
         CONTINUE_STATEMENT,
         SYNC_STATEMENT,

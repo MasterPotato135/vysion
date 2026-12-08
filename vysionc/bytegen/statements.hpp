@@ -24,6 +24,8 @@ namespace vysionc
             bool Emit_If_Const(const nodes::IfConstStatement& statement);
             bool Emit_While(const nodes::WhileStatement& statement);
             bool Emit_For(const nodes::ForStatement& statement);
+            bool Emit_Yield_When(const nodes::YieldWhenStatement& statement);
+            bool Emit_Yield(const nodes::YieldStatement& statement);
             bool Emit_Return(const nodes::ReturnStatement& statement);
             bool Emit_Jump(bool is_break, const nodes::node& origin);
             bool Emit_Local(const nodes::VarDecl& variable);

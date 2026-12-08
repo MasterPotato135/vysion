@@ -140,7 +140,8 @@ namespace vysionc
         access->id = vysionc::AstIds::NAMESPACE_ACCESS;
         for(int pos = __Cursor; pos <= end; pos++)
         {
-            if(__tokens[pos].id == LexerIds::UNKNOWN)
+            if(__tokens[pos].id == LexerIds::UNKNOWN || __tokens[pos].id == LexerIds::YIELD ||
+               __tokens[pos].id == LexerIds::BACK || __tokens[pos].id == LexerIds::UPDATE)
             {
                 access->Names.push_back(__tokens[pos].lex);
             }

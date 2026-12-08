@@ -380,11 +380,28 @@ namespace vysionc
         context.name = function.name;
         context.is_static = function.is_static;
         context.is_async = function.is_async;
+        context.is_generator = function.is_yield;
+
+        if(function.is_yield && (function.is_async || function.is_sync))
+        {
+            Error(DiagnosticKind::INVALID_MODIFIER, &function, function.name,
+                  "Uma função yield não pode ser async nem sync.");
+        }
+        if(function.is_yield && !function.return_type)
+        {
+            Error(DiagnosticKind::TYPE_MISMATCH, &function, function.name,
+                  "Uma função yield deve declarar o tipo dos valores produzidos.");
+        }
+        if(function.is_yield && !function.is_static && !__Classes.empty())
+        {
+            Error(DiagnosticKind::INVALID_MODIFIER, &function, function.name,
+                  "Funções yield de instância ainda não são suportadas.");
+        }
 
         if(function.return_type)
         {
             context.return_type = __Types.From_Type(*function.return_type);
-            context.returns_void = context.return_type.Is_Void();
+            context.returns_void = function.is_yield || context.return_type.Is_Void();
         }
         else
         {
@@ -440,16 +457,48 @@ namespace vysionc
     void Checker::Check_Local_Var(const nodes::VarDecl& variable)
     {
         Check_Type(variable.type.get(), variable);
+        TypeInfo declared_type = variable.type ? __Types.From_Type(*variable.type) : TypeInfo::Unknown();
+        TypeInfo yield_element = TypeInfo::Unknown();
         if(variable.init)
         {
             Expr_Result value = Analyze_Expression(variable.init.get());
-            if(variable.type)
+            if(variable.is_yield)
             {
-                Check_Assignable(value.type, __Types.From_Type(*variable.type), *variable.init, variable.name);
+                if(!value.type.is_generator || !value.type.generated)
+                {
+                    Error(DiagnosticKind::TYPE_MISMATCH, variable.init.get(), variable.name,
+                          "A declaração 'yield T nome' exige uma função generator compatível.");
+                }
+                else
+                {
+                    yield_element = *value.type.generated;
+                    Check_Assignable(yield_element, declared_type, *variable.init, variable.name);
+                }
             }
+            else if(value.type.is_generator)
+            {
+                Error(DiagnosticKind::TYPE_MISMATCH, variable.init.get(), variable.name,
+                      "O resultado de uma função yield deve ser vinculado com 'yield T nome'.");
+            }
+            else if(variable.type)
+            {
+                Check_Assignable(value.type, declared_type, *variable.init, variable.name);
+            }
+        }
+        else if(variable.is_yield)
+        {
+            Error(DiagnosticKind::INVALID_ARGUMENTS, &variable, variable.name,
+                  "A declaração 'yield T nome' exige um generator inicializador.");
         }
         // Declarada após a análise do inicializador: 'int x = x;' não se auto-referencia.
         __Resolver.Declare_Local(variable.name, vysionc::AstIds::VAR_DECL, variable, variable.type.get());
+        if(variable.is_yield && !yield_element.is_unknown)
+        {
+            if(Function_Context* function = Current_Function())
+            {
+                function->yield_bindings.push_back(yield_element);
+            }
+        }
     }
 
     void Checker::Check_Type(const nodes::Type* type, const nodes::node& origin)
@@ -487,6 +536,8 @@ namespace vysionc
 
     void Checker::Check_Block(const nodes::Block& block, bool own_scope)
     {
+        const Function_Context* function = Current_Function();
+        const std::size_t yield_binding_count = function ? function->yield_bindings.size() : 0;
         if(own_scope)
         {
             __Resolver.Enter(__Resolver.Create_Scope(ScopeKind::Block, __Resolver.Current()));
@@ -503,6 +554,10 @@ namespace vysionc
         if(own_scope)
         {
             __Resolver.Leave();
+        }
+        if(Function_Context* current = Current_Function())
+        {
+            current->yield_bindings.resize(yield_binding_count);
         }
     }
 
@@ -652,8 +707,48 @@ namespace vysionc
                 break;
 
             case vysionc::AstIds::YIELD_STATEMENT:
-                Analyze_Expression(static_cast<const nodes::YieldStatement&>(statement).value.get());
+            {
+                const auto& yielded = static_cast<const nodes::YieldStatement&>(statement);
+                Function_Context* function = Current_Function();
+                if(!function || !function->is_generator)
+                {
+                    Error(DiagnosticKind::INVALID_MODIFIER, &statement, "yield",
+                          "A instrução 'yield' só pode aparecer em uma função declarada com o modificador yield.");
+                    Analyze_Expression(yielded.value.get());
+                }
+                else
+                {
+                    Expr_Result value = Analyze_Expression(yielded.value.get());
+                    Check_Assignable(value.type, function->return_type, statement, "yield");
+                }
                 break;
+            }
+
+            case vysionc::AstIds::YIELD_WHEN_STATEMENT:
+            {
+                const auto& loop = static_cast<const nodes::YieldWhenStatement&>(statement);
+                Function_Context* function = Current_Function();
+                if(!function || function->yield_bindings.empty())
+                {
+                    Error(DiagnosticKind::INVALID_MODIFIER, &statement, "when yield.update()",
+                          "O laço yield precisa de uma declaração 'yield T nome' ativa.");
+                }
+                if(function)
+                {
+                    ++function->yield_loop_depth;
+                }
+                Adjust_Depth(true, 1);
+                if(loop.body)
+                {
+                    Check_Block(*loop.body, true);
+                }
+                Adjust_Depth(true, -1);
+                if(Function_Context* current = Current_Function())
+                {
+                    --current->yield_loop_depth;
+                }
+                break;
+            }
 
             case vysionc::AstIds::BREAK_STATEMENT:
                 Check_Jump(statement, true);
@@ -1856,6 +1951,32 @@ namespace vysionc
 
     Expr_Result Checker::Analyze_Postfix(const nodes::PostfixExpr& expression)
     {
+        const nodes::node* primary_node = expression.primary.get();
+        if(const auto* primary_expr = dynamic_cast<const nodes::PrimaryExpr*>(primary_node))
+        {
+            primary_node = primary_expr->value.get();
+        }
+        const auto* primary = dynamic_cast<const nodes::ValueExpr*>(primary_node);
+        if(primary && primary->value == "yield" && expression.parts.size() == 2)
+        {
+            const auto* member = dynamic_cast<const nodes::MemberExpr*>(expression.parts[0].get());
+            const auto* call = dynamic_cast<const nodes::CallExpr*>(expression.parts[1].get());
+            if(member && member->name == "back" && call && call->args.empty())
+            {
+                Expr_Result result;
+                Function_Context* function = Current_Function();
+                if(!function || function->yield_loop_depth <= 0 || function->yield_bindings.empty())
+                {
+                    Error(DiagnosticKind::INVALID_MODIFIER, &expression, "yield.back()",
+                          "'yield.back()' só pode ser usado dentro de 'when yield.update()'.");
+                    return result;
+                }
+                result.type = function->yield_bindings.back();
+                result.is_rvalue = true;
+                return result;
+            }
+        }
+
         Expr_Result current = Analyze_Expression(expression.primary.get());
 
         for(const auto& part : expression.parts)
@@ -2019,6 +2140,7 @@ namespace vysionc
             const nodes::FuncDecl* declaration = matching[0]->Function();
             const nodes::FuncDecl* callee_declaration = declaration;
             const bool is_async = callee_declaration != nullptr && callee_declaration->is_async;
+            const bool is_generator = callee_declaration != nullptr && callee_declaration->is_yield;
             std::size_t count = std::min(declaration->params.size(), arguments.size());
             for(std::size_t i = 0; i < count; ++i)
             {
@@ -2056,7 +2178,11 @@ namespace vysionc
             }
 
             // Calling an async function starts it and yields a promise for its result.
-            if(is_async && !result.type.is_unknown)
+            if(is_generator && !result.type.is_unknown)
+            {
+                result.type = TypeInfo::Generator(result.type);
+            }
+            else if(is_async && !result.type.is_unknown)
             {
                 result.type = TypeInfo::Promise(result.type);
                 result.type.async_result_void = result.type.promised && result.type.promised->Is_Void();

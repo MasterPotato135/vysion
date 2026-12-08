@@ -25,6 +25,8 @@ namespace vysionc
         // promise<T>: the awaited type T is kept in 'promised'.
         bool is_promise = false;
         std::shared_ptr<TypeInfo> promised;
+        bool is_generator = false;
+        std::shared_ptr<TypeInfo> generated;
         bool is_atomic = false;
         std::shared_ptr<TypeInfo> atomic_value;
         bool is_tuple = false;
@@ -38,6 +40,7 @@ namespace vysionc
         static TypeInfo Class(const Symbol* klass);
         static TypeInfo Null();
         static TypeInfo Promise(const TypeInfo& inner);
+        static TypeInfo Generator(const TypeInfo& inner);
         static TypeInfo Atomic(const TypeInfo& inner);
         static TypeInfo Tuple(const std::vector<TypeInfo>& items);
 

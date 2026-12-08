@@ -36,11 +36,30 @@ namespace vysionc
         {
             for (const LocalVariable* local : __Fn.Locals().In_Destruction_Order(from_depth))
             {
-                if (!local->is_initialized || !local->type.is_promise)
+                if (!local->is_initialized)
                 {
                     continue;
                 }
 
+                if (local->is_generator_binding)
+                {
+                    std::optional<Value> handle =
+                        __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::VOID), Pointer_Layout());
+                    if (!handle)
+                    {
+                        return false;
+                    }
+                    __Fn.Emit().Emit(opcodes::loadlocal,
+                                     {Operand::Register(handle->reg), Operand::Word(local->generator_handle_offset)});
+                    __Fn.Emit().Emit(opcodes::iter_free, {Operand::Register(handle->reg)});
+                    __Expr.Release(*handle);
+                    continue;
+                }
+
+                if (!local->type.is_promise)
+                {
+                    continue;
+                }
                 std::optional<Value> value = __Expr.Acquire_Value(local->type, local->layout);
                 if (!value)
                 {
@@ -75,6 +94,14 @@ namespace vysionc
             if (const auto* loop = dynamic_cast<const nodes::ForStatement*>(&statement))
             {
                 return Emit_For(*loop);
+            }
+            if (const auto* loop = dynamic_cast<const nodes::YieldWhenStatement*>(&statement))
+            {
+                return Emit_Yield_When(*loop);
+            }
+            if (const auto* yielded = dynamic_cast<const nodes::YieldStatement*>(&statement))
+            {
+                return Emit_Yield(*yielded);
             }
             if (const auto* ret = dynamic_cast<const nodes::ReturnStatement*>(&statement))
             {
@@ -271,6 +298,98 @@ namespace vysionc
             return ok;
         }
 
+        bool StatementGen::Emit_Yield_When(const nodes::YieldWhenStatement& statement)
+        {
+            LocalVariable* binding = __Fn.Locals().Find_Generator_Binding();
+            if (binding == nullptr)
+            {
+                __Fn.Ctx().Error("when yield.update() sem generator ativo");
+                return false;
+            }
+
+            Emitter& emitter = __Fn.Emit();
+            const size_t loop_scope_depth = __Fn.Locals().Depth();
+            LabelId head = __Fn.Ctx().labels.Create("yield.update.head");
+            LabelId end = __Fn.Ctx().labels.Create("yield.update.end");
+            emitter.Bind(head);
+
+            std::optional<Value> handle =
+                __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::VOID), Pointer_Layout());
+            std::optional<Value> available =
+                __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::BOOLEAN),
+                                     Primitive_Layout(LexerIds::BOOLEAN));
+            if (!handle || !available)
+            {
+                return false;
+            }
+            emitter.Emit(opcodes::loadlocal,
+                         {Operand::Register(handle->reg), Operand::Word(binding->generator_handle_offset)});
+            emitter.Emit(opcodes::iter_next, {Operand::Register(available->reg), Operand::Register(handle->reg)});
+            emitter.Emit(opcodes::test, {Operand::Register(available->reg)});
+            emitter.Emit(opcodes::jz, {Operand::Label(end)});
+            __Expr.Release(*available);
+
+            std::optional<Value> current = __Expr.Acquire_Value(binding->type, binding->layout);
+            if (!current)
+            {
+                return false;
+            }
+            emitter.Emit(opcodes::iter_value, {Operand::Register(current->reg), Operand::Register(handle->reg)});
+            emitter.Emit(opcodes::storelocal,
+                         {Operand::Word(binding->frame_offset), Operand::Register(current->reg)});
+            __Expr.Release(*current);
+            __Expr.Release(*handle);
+
+            __Fn.Loops().push_back(LoopLabels{head, end, loop_scope_depth});
+            bool ok = statement.body ? Emit_Block(*statement.body) : true;
+            __Fn.Loops().pop_back();
+            emitter.Emit(opcodes::jmp, {Operand::Label(head)});
+            emitter.Bind(end);
+            return ok;
+        }
+
+        bool StatementGen::Emit_Yield(const nodes::YieldStatement& statement)
+        {
+            if (!__Fn.Is_Generator() || !statement.value)
+            {
+                __Fn.Ctx().Error("instrução yield fora de uma função generator");
+                return false;
+            }
+            std::optional<Value> value = __Expr.Generate(*statement.value);
+            if (!value)
+            {
+                return false;
+            }
+            value = __Expr.Convert(*value, __Fn.Generator_Yield_Layout());
+            if (!value)
+            {
+                return false;
+            }
+
+            std::optional<Value> cancelled =
+                __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::BOOLEAN),
+                                     Primitive_Layout(LexerIds::BOOLEAN));
+            if (!cancelled)
+            {
+                __Expr.Release(*value);
+                return false;
+            }
+
+            Emitter& emitter = __Fn.Emit();
+            LabelId resumed = __Fn.Ctx().labels.Create("yield.resume");
+            emitter.Emit(opcodes::generator_yield,
+                         {Operand::Register(cancelled->reg), Operand::Register(value->reg),
+                          Operand::Word(__Fn.Generator_Context_Offset())});
+            emitter.Emit(opcodes::test, {Operand::Register(cancelled->reg)});
+            emitter.Emit(opcodes::jz, {Operand::Label(resumed)});
+            __Expr.Release(*cancelled);
+            __Expr.Release(*value);
+            bool ok = Emit_Cleanup(0);
+            emitter.Emit(opcodes::jmp, {Operand::Label(__Fn.Exit_Label())});
+            emitter.Bind(resumed);
+            return ok;
+        }
+
         bool StatementGen::Emit_Return(const nodes::ReturnStatement& statement)
         {
             Emitter& emitter = __Fn.Emit();
@@ -339,6 +458,48 @@ namespace vysionc
         bool StatementGen::Emit_Local(const nodes::VarDecl& variable)
         {
             Context& ctx = __Fn.Ctx();
+            if (variable.is_yield)
+            {
+                if (!variable.init || !variable.type)
+                {
+                    ctx.Error("declaração yield local incompleta: " + variable.name);
+                    return false;
+                }
+                std::optional<Value> generator = __Expr.Generate(*variable.init);
+                if (!generator)
+                {
+                    return false;
+                }
+                if (!generator->type.is_generator || !generator->type.generated)
+                {
+                    __Expr.Release(*generator);
+                    ctx.Error("inicializador de '" + variable.name + "' não é um generator");
+                    return false;
+                }
+
+                TypeInfo type = ctx.types.From_Type(*variable.type);
+                TypeLayout layout = Layout_Of(type);
+                uint32_t handle_offset = __Fn.Frame().Allocate(8, 8);
+                uint32_t value_offset = __Fn.Frame().Allocate(layout.size, layout.align);
+                LocalVariable& local = __Fn.Locals().Declare(variable.name, value_offset, layout, type);
+                local.is_generator_binding = true;
+                local.generator_handle_offset = handle_offset;
+                __Fn.Emit().Emit(opcodes::storelocal,
+                                 {Operand::Word(handle_offset), Operand::Register(generator->reg)});
+                generator->owns_managed_reference = false;
+                __Expr.Release(*generator);
+
+                std::optional<Value> initial = __Expr.Immediate(0, type);
+                if (!initial)
+                {
+                    return false;
+                }
+                __Fn.Emit().Emit(opcodes::storelocal,
+                                 {Operand::Word(value_offset), Operand::Register(initial->reg)});
+                __Expr.Release(*initial);
+                local.is_initialized = true;
+                return true;
+            }
             bool inferred = !variable.type || dynamic_cast<const nodes::AutoType*>(variable.type.get()) != nullptr;
 
             if (inferred)

@@ -7,6 +7,12 @@ namespace vysionc
         return ParserStatement::Is(T, index, LexerIds::UNKNOWN) || ParserStatement::Is(T, index, LexerIds::YIELD);
     }
 
+    bool ParserExpressions::IsMemberName(const Tokens& T, int index)
+    {
+        return IsName(T, index) || ParserStatement::Is(T, index, LexerIds::BACK) ||
+               ParserStatement::Is(T, index, LexerIds::UPDATE);
+    }
+
     bool ParserExpressions::IsLiteral(const Tokens& T, int index)
     {
         return ParserStatement::Is(T, index, LexerIds::INTEGER_LITERAL) ||
@@ -268,7 +274,7 @@ namespace vysionc
     {
         //. NAME
         //^
-        if(!ParserExpressions::IsMemberAccess(T, cursor) || !ParserExpressions::IsName(T, cursor + 1))
+        if(!ParserExpressions::IsMemberAccess(T, cursor) || !ParserExpressions::IsMemberName(T, cursor + 1))
         {
             return false;
         }

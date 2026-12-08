@@ -100,6 +100,7 @@ namespace vysionc
         std::unique_ptr<nodes::node> Transform_MatchCase();
         std::unique_ptr<nodes::node> Transform_ReturnStatement();
         std::unique_ptr<nodes::node> Transform_YieldStatement();
+        std::unique_ptr<nodes::node> Transform_YieldWhenStatement();
         std::unique_ptr<nodes::node> Transform_BreakStatement();
         std::unique_ptr<nodes::node> Transform_ContinueStatement();
         std::unique_ptr<nodes::node> Transform_SyncStatement();

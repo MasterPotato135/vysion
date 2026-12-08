@@ -78,6 +78,15 @@ namespace vysionc
                 ctx.Error("receptor informado para função que não é de instância: " + target.name);
                 return std::nullopt;
             }
+            if (declaration->is_yield)
+            {
+                if (is_method)
+                {
+                    ctx.Error("funções yield de instância ainda não suportadas: " + target.name);
+                    return std::nullopt;
+                }
+                return Call_Generator_Function(target, *declaration, args);
+            }
             if (declaration->is_async)
             {
                 if (is_method)
@@ -140,6 +149,96 @@ namespace vysionc
                 return_type = ctx.types.From_Type(*declaration->return_type);
             }
             return Collect_Result(Layout_Of(return_type), return_type, saved, Column::Main);
+        }
+
+        std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
+                                                              const nodes::FuncDecl& declaration,
+                                                              const std::vector<const nodes::Expr*>& args)
+        {
+            Context& ctx = __Fn.Ctx();
+            if (args.size() > declaration.params.size())
+            {
+                ctx.Error("há mais argumentos do que parâmetros em " + target.name);
+                return std::nullopt;
+            }
+
+            std::vector<const nodes::Expr*> all = args;
+            std::vector<TypeLayout> expected;
+            for (std::size_t i = 0; i < declaration.params.size(); ++i)
+            {
+                const nodes::item& parameter = *declaration.params[i];
+                TypeInfo type = parameter.t ? ctx.types.From_Type(*parameter.t) : TypeInfo::Unknown();
+                TypeLayout layout = Layout_Of(type);
+                if (!layout.Is_Scalar() || layout.klass == ValueClass::Float || layout.size > 8 ||
+                    type.is_promise || type.is_generator || parameter.is_mut)
+                {
+                    ctx.Error("tipo do parâmetro '" + parameter.name + "' ainda não é suportado em funções yield");
+                    return std::nullopt;
+                }
+                expected.push_back(layout);
+                if (i >= args.size())
+                {
+                    if (!parameter.default_value)
+                    {
+                        ctx.Error("argumento ausente para '" + parameter.name + "' em " + target.name);
+                        return std::nullopt;
+                    }
+                    all.push_back(parameter.default_value.get());
+                }
+            }
+
+            TypeInfo yielded = declaration.return_type
+                                   ? ctx.types.From_Type(*declaration.return_type)
+                                   : TypeInfo::Unknown();
+            TypeLayout yielded_layout = Layout_Of(yielded);
+            if (!yielded_layout.Is_Scalar() || yielded_layout.klass == ValueClass::Float ||
+                yielded_layout.size > 8 || yielded.is_promise || yielded.is_generator)
+            {
+                ctx.Error("tipo produzido por yield ainda não é suportado em " + target.name);
+                return std::nullopt;
+            }
+
+            std::vector<Reg> saved = Save_Temporaries({});
+            __Fn.Temps().Release_All();
+            for (std::size_t i = 0; i < all.size(); ++i)
+            {
+                std::optional<Value> value = __Expr.Generate(*all[i]);
+                if (value)
+                {
+                    value = __Expr.Convert(*value, expected[i]);
+                }
+                if (!value)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::push, {Operand::Register(value->reg)});
+                __Expr.Release(*value);
+            }
+
+            for (Reg reg : saved)
+            {
+                __Fn.Temps().Reserve(reg);
+            }
+            TypeInfo generator_type = TypeInfo::Generator(yielded);
+            std::optional<Value> generator = __Expr.Acquire_Value(generator_type, Pointer_Layout());
+            if (!generator)
+            {
+                return std::nullopt;
+            }
+            generator->owns_managed_reference = true;
+            __Fn.Emit().Emit(opcodes::generator_create,
+                             {Operand::Register(generator->reg), Operand::Label(ctx.Function_Label(target)),
+                              Operand::Word(static_cast<uint32_t>(all.size()))});
+            if (!all.empty())
+            {
+                __Fn.Emit().Emit(opcodes::stackfree,
+                                 {Operand::Word(static_cast<uint32_t>(all.size() * kSlotBytes))});
+            }
+            for (auto it = saved.rbegin(); it != saved.rend(); ++it)
+            {
+                __Fn.Emit().Emit(opcodes::pop, {Operand::Register(*it)});
+            }
+            return generator;
         }
 
         std::optional<Value> CallGen::Call_Async_Function(const Symbol& target,

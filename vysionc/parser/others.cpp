@@ -30,13 +30,13 @@ namespace vysionc
         //Name [. Name ...]
         //^
         sucess = false;
-        if(!ParserStatement::Is(T, cursor, LexerIds::UNKNOWN))
+        if(!ParserExpressions::IsName(T, cursor))
         {
             return;
         }
 
         int pos = cursor;
-        while(ParserExpressions::IsMemberAccess(T, pos + 1) && ParserStatement::Is(T, pos + 2, LexerIds::UNKNOWN))
+        while(ParserExpressions::IsMemberAccess(T, pos + 1) && ParserExpressions::IsMemberName(T, pos + 2))
         {
             pos += 2;
         }
@@ -261,7 +261,7 @@ namespace vysionc
 
     bool ParserDecls::FunctionModifiers(const Tokens& T, int cursor, int& endptr)
     {
-        //static | inline | virtual | override | final | async | sync
+        //static | inline | virtual | override | final | async | sync | yield
         //^
         if(!ParserStatement::Is(T, cursor, LexerIds::STATIC) &&
            !ParserStatement::Is(T, cursor, LexerIds::INLINE) &&
@@ -269,7 +269,8 @@ namespace vysionc
            !ParserStatement::Is(T, cursor, LexerIds::OVERRIDE) &&
            !ParserStatement::Is(T, cursor, LexerIds::FINAL) &&
            !ParserStatement::Is(T, cursor, LexerIds::ASYNC) &&
-           !ParserStatement::Is(T, cursor, LexerIds::SYNC))
+           !ParserStatement::Is(T, cursor, LexerIds::SYNC) &&
+           !ParserStatement::Is(T, cursor, LexerIds::YIELD))
         {
             return false;
         }

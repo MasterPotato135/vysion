@@ -182,6 +182,16 @@ namespace vysionc
         return type;
     }
 
+    TypeInfo TypeInfo::Generator(const TypeInfo& inner)
+    {
+        TypeInfo type;
+        type.base = LexerIds::VOID;
+        type.is_unknown = false;
+        type.is_generator = true;
+        type.generated = std::make_shared<TypeInfo>(inner);
+        return type;
+    }
+
     TypeInfo TypeInfo::Atomic(const TypeInfo& inner)
     {
         TypeInfo type;
@@ -239,7 +249,7 @@ namespace vysionc
 
     bool TypeInfo::Is_Integral() const
     {
-        if(is_unknown || is_null || klass || is_atomic || is_tuple || pointers != 0 || arrays != 0)
+        if(is_unknown || is_null || klass || is_atomic || is_tuple || is_generator || pointers != 0 || arrays != 0)
         {
             return false;
         }
@@ -262,7 +272,7 @@ namespace vysionc
 
     bool TypeInfo::Is_Floating() const
     {
-        if(is_unknown || is_null || klass || is_atomic || is_tuple || pointers != 0 || arrays != 0)
+        if(is_unknown || is_null || klass || is_atomic || is_tuple || is_generator || pointers != 0 || arrays != 0)
         {
             return false;
         }
@@ -276,13 +286,13 @@ namespace vysionc
 
     bool TypeInfo::Is_Boolean() const
     {
-        return !is_unknown && !is_null && !klass && !is_atomic && !is_tuple &&
+        return !is_unknown && !is_null && !klass && !is_atomic && !is_tuple && !is_generator &&
                pointers == 0 && arrays == 0 && base == LexerIds::BOOLEAN;
     }
 
     bool TypeInfo::Is_Void() const
     {
-        return !is_unknown && !is_null && !klass && !is_atomic && !is_tuple &&
+        return !is_unknown && !is_null && !klass && !is_atomic && !is_tuple && !is_generator &&
                pointers == 0 && arrays == 0 && base == LexerIds::VOID;
     }
 
@@ -293,6 +303,14 @@ namespace vysionc
             return false;
         }
         if(is_promise && (!promised || !other.promised || !promised->Same_As(*other.promised)))
+        {
+            return false;
+        }
+        if(is_generator != other.is_generator)
+        {
+            return false;
+        }
+        if(is_generator && (!generated || !other.generated || !generated->Same_As(*other.generated)))
         {
             return false;
         }
@@ -435,6 +453,10 @@ namespace vysionc
         if(from.is_unknown || to.is_unknown)
         {
             return Conversion::Exact;
+        }
+        if(from.is_generator || to.is_generator)
+        {
+            return from.Same_As(to) ? Conversion::Exact : Conversion::Incompatible;
         }
 
         if(from.is_null)
@@ -643,6 +665,10 @@ namespace vysionc
         if(type.is_promise && type.promised)
         {
             return "promise<" + To_String(*type.promised) + ">";
+        }
+        if(type.is_generator && type.generated)
+        {
+            return "generator<" + To_String(*type.generated) + ">";
         }
         if(type.is_atomic && type.atomic_value)
         {

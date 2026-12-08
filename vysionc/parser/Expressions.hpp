@@ -8,6 +8,7 @@ namespace vysionc
     struct ParserExpressions
     {
         static bool IsName(const Tokens& T, int index);
+        static bool IsMemberName(const Tokens& T, int index);
         static bool IsLiteral(const Tokens& T, int index);
         static bool IsMemberAccess(const Tokens& T, int index);
         static bool IsBinaryOp(const Tokens& T, int index);

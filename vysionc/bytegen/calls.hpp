@@ -38,6 +38,8 @@ namespace vysionc
         private:
             std::optional<Value> Call_Async_Function(const Symbol& target, const nodes::FuncDecl& declaration,
                                                      const std::vector<const nodes::Expr*>& args);
+            std::optional<Value> Call_Generator_Function(const Symbol& target, const nodes::FuncDecl& declaration,
+                                                         const std::vector<const nodes::Expr*>& args);
             std::optional<std::vector<Value>> Evaluate_Arguments(const std::vector<const nodes::Expr*>& args,
                                                                  const std::vector<TypeLayout>& expected);
             std::vector<Reg> Save_Temporaries(const std::vector<Value>& arguments);

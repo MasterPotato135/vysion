@@ -37,6 +37,10 @@ namespace vysionc
             const std::string& Name() const;
             bool Is_Async() const;
             void Set_Async(bool is_async);
+            bool Is_Generator() const;
+            void Set_Generator(uint32_t context_offset, const TypeLayout& yield_layout);
+            uint32_t Generator_Context_Offset() const;
+            const TypeLayout& Generator_Yield_Layout() const;
 
             // Class that declares the function. Names are looked up first in its members.
             const Symbol* Owner() const;
@@ -48,6 +52,9 @@ namespace vysionc
             LabelId __Exit_Label;
             TypeLayout __Return_Layout;
             bool __Is_Async = false;
+            bool __Is_Generator = false;
+            uint32_t __Generator_Context_Offset = 0;
+            TypeLayout __Generator_Yield_Layout;
             const Symbol* __Owner = nullptr;
             TempRegisters __Temps;
             FrameAllocator __Frame;

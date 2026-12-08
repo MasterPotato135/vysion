@@ -404,9 +404,18 @@ namespace vysionc
 
     std::unique_ptr<nodes::node> Ast_func::Transform_ValueExpr()
     {
-        if(!Check_Token(LexerIds::UNKNOWN))
+        if(!Check_Token(LexerIds::UNKNOWN) && !Check_Token(LexerIds::YIELD))
         {
             return nullptr;
+        }
+
+        if(Check_Token(LexerIds::YIELD))
+        {
+            auto value = std::make_unique<nodes::ValueExpr>();
+            value->id = vysionc::AstIds::VALUE_EXPR;
+            value->value = Current_Token().lex;
+            Advance_Token();
+            return value;
         }
 
         auto access = Read_Namespace_Access();
@@ -683,7 +692,8 @@ namespace vysionc
         }
 
         Advance_Token();
-        if(!Check_Token(LexerIds::UNKNOWN))
+        if(!Check_Token(LexerIds::UNKNOWN) && !Check_Token(LexerIds::BACK) &&
+           !Check_Token(LexerIds::UPDATE))
         {
             return nullptr;
         }

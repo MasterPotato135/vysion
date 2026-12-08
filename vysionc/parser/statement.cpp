@@ -94,7 +94,19 @@ namespace vysionc
         }
         if(!ParserStatement::Is(T, expr_end + 1, LexerIds::SEMICOLON))
         {
-            return false;
+            bool yield_back = ParserStatement::Is(T, cursor, LexerIds::YIELD) &&
+                              (ParserStatement::Is(T, cursor + 1, LexerIds::DOT) ||
+                               ParserStatement::Is(T, cursor + 1, LexerIds::OP_MEMBER_ACCESS)) &&
+                              ParserStatement::IsWord(T, cursor + 2, "back") &&
+                              ParserStatement::Is(T, cursor + 3, LexerIds::LEFT_PAREN) &&
+                              ParserStatement::Is(T, cursor + 4, LexerIds::RIGHT_PAREN) &&
+                              ParserStatement::Is(T, expr_end + 1, LexerIds::RIGHT_BRACE);
+            if(!yield_back)
+            {
+                return false;
+            }
+            endptr = expr_end;
+            return true;
         }
 
         endptr = expr_end + 1;
@@ -227,9 +239,19 @@ namespace vysionc
         {
             return ParserDecls::ReturnStatement(T, cursor, endptr);
         }
-        if(ParserStatement::Is(T, cursor, LexerIds::YIELD))
+        if(ParserStatement::Is(T, cursor, LexerIds::YIELD) &&
+           !ParserStatement::Is(T, cursor + 1, LexerIds::DOT) &&
+           !ParserStatement::Is(T, cursor + 1, LexerIds::OP_MEMBER_ACCESS))
         {
+            if(ParserDecls::VarDecl(T, cursor, endptr))
+            {
+                return true;
+            }
             return ParserDecls::YieldStatement(T, cursor, endptr);
+        }
+        if(ParserStatement::IsWord(T, cursor, "when"))
+        {
+            return ParserDecls::YieldWhenStatement(T, cursor, endptr);
         }
         if(ParserStatement::IsWord(T, cursor, "break"))
         {
@@ -489,6 +511,22 @@ namespace vysionc
 
         endptr = cursor + 1;
         return true;
+    }
+
+    bool ParserDecls::YieldWhenStatement(const Tokens& T, int cursor, int& endptr)
+    {
+        if(!ParserStatement::IsWord(T, cursor, "when") ||
+           !ParserStatement::Is(T, cursor + 1, LexerIds::YIELD) ||
+           (!ParserStatement::Is(T, cursor + 2, LexerIds::DOT) &&
+            !ParserStatement::Is(T, cursor + 2, LexerIds::OP_MEMBER_ACCESS)) ||
+           !ParserStatement::IsWord(T, cursor + 3, "update") ||
+           !ParserStatement::Is(T, cursor + 4, LexerIds::LEFT_PAREN) ||
+           !ParserStatement::Is(T, cursor + 5, LexerIds::RIGHT_PAREN))
+        {
+            return false;
+        }
+
+        return ParserDecls::Block(T, cursor + 6, endptr);
     }
 
     bool ParserDecls::ContinueStatement(const Tokens& T, int cursor, int& endptr)

@@ -586,7 +586,8 @@ namespace vysionc
             value.items.clear();
             if (value.owns_managed_reference && value.reg != Reg::None)
             {
-                __Fn.Emit().Emit(opcodes::task_release, {Operand::Register(value.reg)});
+                __Fn.Emit().Emit(value.type.is_generator ? opcodes::iter_free : opcodes::task_release,
+                                 {Operand::Register(value.reg)});
                 value.owns_managed_reference = false;
             }
             if (value.owned)
@@ -1218,6 +1219,22 @@ namespace vysionc
                 }
                 __Fn.Ctx().Error("encadeamento sobre expressão ainda não suportado");
                 return std::nullopt;
+            }
+
+            if (first == "yield" && expr.parts.size() == 2)
+            {
+                const auto* member = dynamic_cast<const nodes::MemberExpr*>(expr.parts[0].get());
+                const auto* call = dynamic_cast<const nodes::CallExpr*>(expr.parts[1].get());
+                if (member && member->name == "back" && call && call->args.empty())
+                {
+                    LocalVariable* binding = __Fn.Locals().Find_Generator_Binding();
+                    if (binding == nullptr)
+                    {
+                        __Fn.Ctx().Error("'yield.back()' não possui um generator ativo");
+                        return std::nullopt;
+                    }
+                    return Load_Variable(binding->name, expr);
+                }
             }
 
             // Name path (a.b.c) optionally followed by a call.

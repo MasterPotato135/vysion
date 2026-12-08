@@ -82,6 +82,7 @@ namespace vysionc
         bool MatchCase(const Tokens& T, int cursor, int& endptr);
         bool ReturnStatement(const Tokens& T, int cursor, int& endptr);
         bool YieldStatement(const Tokens& T, int cursor, int& endptr);
+        bool YieldWhenStatement(const Tokens& T, int cursor, int& endptr);
         bool BreakStatement(const Tokens& T, int cursor, int& endptr);
         bool ContinueStatement(const Tokens& T, int cursor, int& endptr);
         bool SyncStatement(const Tokens& T, int cursor, int& endptr);

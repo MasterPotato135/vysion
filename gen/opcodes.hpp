@@ -829,6 +829,12 @@ enum class opcodes : uint16_t
     task_retain,
     task_release,
     task_worker_release,
+    generator_create,
+    generator_context,
+    generator_arg,
+    generator_cancelled,
+    generator_yield,
+    generator_done,
 
     opcode_count,
 };

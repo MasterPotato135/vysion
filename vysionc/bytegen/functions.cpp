@@ -73,6 +73,28 @@ namespace vysionc
             __Is_Async = is_async;
         }
 
+        bool FunctionState::Is_Generator() const
+        {
+            return __Is_Generator;
+        }
+
+        void FunctionState::Set_Generator(uint32_t context_offset, const TypeLayout& yield_layout)
+        {
+            __Is_Generator = true;
+            __Generator_Context_Offset = context_offset;
+            __Generator_Yield_Layout = yield_layout;
+        }
+
+        uint32_t FunctionState::Generator_Context_Offset() const
+        {
+            return __Generator_Context_Offset;
+        }
+
+        const TypeLayout& FunctionState::Generator_Yield_Layout() const
+        {
+            return __Generator_Yield_Layout;
+        }
+
         const Symbol* FunctionState::Owner() const
         {
             return __Owner;
@@ -107,6 +129,18 @@ namespace vysionc
                 return_type = __Context.types.From_Type(*function.return_type);
                 return_layout = Layout_Of(return_type);
             }
+            TypeLayout generator_yield_layout = return_layout;
+            if (function.is_yield)
+            {
+                if (!generator_yield_layout.Is_Scalar() || generator_yield_layout.klass == ValueClass::Float ||
+                    generator_yield_layout.size > 8)
+                {
+                    __Context.Error("funções yield no backend Windows x86-64 exigem valores inteiros escalares "
+                                    "de até 64 bits ou ponteiros: " + function.name);
+                    return false;
+                }
+                return_layout = Primitive_Layout(LexerIds::VOID);
+            }
             if (!return_layout.Is_Void() && !return_layout.Is_Scalar())
             {
                 __Context.Error("tipo de retorno ainda não suportado em " + function.name);
@@ -140,12 +174,41 @@ namespace vysionc
                 async_context_offset = fn.Frame().Allocate(8, 8);
                 emitter.Emit(opcodes::async_context, {Operand::Word(async_context_offset)});
             }
+            else if (function.is_yield)
+            {
+                async_context_offset = fn.Frame().Allocate(8, 8);
+                fn.Set_Generator(async_context_offset, generator_yield_layout);
+                emitter.Emit(opcodes::generator_context, {Operand::Word(async_context_offset)});
+            }
             bool ok = Emit_Parameters(fn, function, symbol);
 
             ExpressionGen expressions(fn);
             CallGen calls(fn, expressions);
             expressions.Attach(calls);
             StatementGen statements(fn, expressions);
+
+            if (ok && function.is_yield)
+            {
+                std::optional<Value> cancelled =
+                    expressions.Acquire_Value(TypeInfo::Primitive(LexerIds::BOOLEAN),
+                                              Primitive_Layout(LexerIds::BOOLEAN));
+                if (!cancelled)
+                {
+                    ok = false;
+                }
+                else
+                {
+                    LabelId run_body = __Context.labels.Create(info.mangled + ".generator.run");
+                    emitter.Emit(opcodes::generator_cancelled,
+                                 {Operand::Register(cancelled->reg), Operand::Word(async_context_offset)});
+                    emitter.Emit(opcodes::test, {Operand::Register(cancelled->reg)});
+                    emitter.Emit(opcodes::jz, {Operand::Label(run_body)});
+                    expressions.Release(*cancelled);
+                    ok = statements.Emit_Cleanup(0) && ok;
+                    emitter.Emit(opcodes::jmp, {Operand::Label(exit)});
+                    emitter.Bind(run_body);
+                }
+            }
 
             if (ok && function.body)
             {
@@ -169,6 +232,10 @@ namespace vysionc
             {
                 emitter.Emit(opcodes::task_worker_release, {Operand::Word(async_context_offset)});
             }
+            if (function.is_yield)
+            {
+                emitter.Emit(opcodes::generator_done, {Operand::Word(async_context_offset)});
+            }
             emitter.Emit(opcodes::leave);
             emitter.Emit(function.is_async ? opcodes::async_ret : opcodes::ret);
             emitter.Patch_Word(enter_at, 0, fn.Frame().Frame_Size());
@@ -182,9 +249,9 @@ namespace vysionc
             const uint32_t shift = has_receiver ? 1 : 0;
             if (has_receiver)
             {
-                if (function.is_async)
+                if (function.is_async || function.is_yield)
                 {
-                    __Context.Error("métodos async de instância ainda não suportados: " + function.name);
+                    __Context.Error("métodos async/yield de instância ainda não suportados: " + function.name);
                     return false;
                 }
                 TypeLayout self_layout = Pointer_Layout();
@@ -210,6 +277,12 @@ namespace vysionc
 
                 bool mut_atomic = function.is_async && parameter.is_mut &&
                                   type.is_atomic && type.atomic_value;
+                if (function.is_yield && (parameter.is_mut || !layout.Is_Scalar() ||
+                                          layout.klass == ValueClass::Float || layout.size > 8))
+                {
+                    __Context.Error("parâmetro yield ainda não suportado: " + parameter.name);
+                    return false;
+                }
                 if (function.is_async && parameter.is_mut && !mut_atomic)
                 {
                     __Context.Error("parâmetro mut async precisa usar atomic<T>: " + parameter.name);
@@ -217,7 +290,7 @@ namespace vysionc
                 }
                 TypeLayout argument_layout = mut_atomic ? Pointer_Layout() : layout;
                 Reg reg = Register_For_Layout(argument_layout,
-                                              function.is_async ? Column::Next : Column::Second);
+                                              function.is_async || function.is_yield ? Column::Next : Column::Second);
                 if (reg == Reg::None)
                 {
                     __Context.Error("tipo de parâmetro ainda não suportado: " + parameter.name);
@@ -229,7 +302,12 @@ namespace vysionc
                 uint32_t offset = fn.Frame().Allocate(slot_size, slot_align);
                 LocalVariable& local = fn.Locals().Declare(parameter.name, offset, layout, type);
                 local.is_reference = mut_atomic;
-                if (function.is_async)
+                if (function.is_yield)
+                {
+                    __Context.emitter.Emit(opcodes::generator_arg,
+                                           {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i))});
+                }
+                else if (function.is_async)
                 {
                     __Context.emitter.Emit(opcodes::async_arg,
                                            {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i) + shift)});

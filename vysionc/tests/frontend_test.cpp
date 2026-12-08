@@ -230,6 +230,28 @@ int main(int argc, char** argv)
            Compile("public class Main { " + async_work + " public static void main() { promise<boolean> q = work(); } }", "Main.vy"), false,
            "type-mismatch");
 
+    const std::string yield_work =
+        "public static yield int gen() { yield 1; yield 2; }";
+    Expect("generator declaration compiles",
+           Compile("public class Main { " + yield_work + " public static void main() { } }", "Main.vy"), true);
+    Expect("generator binding and update compile without reading value",
+           Compile("public class Main { " + yield_work +
+                   " public static void main() { yield int x = gen(); when yield.update() { } } }", "Main.vy"), true);
+    Expect("generator declaration and yield update compile",
+           Compile("public class Main { " + yield_work +
+                   " public static void main() { yield int x = gen(); when yield.update() { "
+                   "int current = yield.back(); } } }", "Main.vy"), true);
+    Expect("yield statement outside generator is rejected",
+           Compile("public class Main { public static void main() { yield 1; } }", "Main.vy"), false);
+    Expect("yield update without binding is rejected",
+           Compile("public class Main { public static void main() { when yield.update() { } } }", "Main.vy"), false);
+    Expect("yield binding element type must match",
+           Compile("public class Main { " + yield_work +
+                   " public static void main() { yield char x = gen(); } }", "Main.vy"), false,
+           "narrowing-conversion");
+    Expect("yield.back is restricted to generator update",
+           Compile("public class Main { public static void main() { int x = yield.back(); } }", "Main.vy"), false);
+
     // ---- Priority 1: primitive types -------------------------------------------------------------
     // Integer ranges follow the backend layout: char and byte are 8 bits, the signedness is fixed per type.
     Expect_Value("Integer_Bits: char/byte are 8 bits", vysionc::Integer_Bits(vysionc::LexerIds::CHAR) == 8 &&

@@ -45,6 +45,9 @@ namespace vysionc
         std::string name;
         bool is_static = false;
         bool is_async = false;
+        bool is_generator = false;
+        int yield_loop_depth = 0;
+        std::vector<TypeInfo> yield_bindings;
         bool returns_void = false;
         TypeInfo return_type;
         bool has_return = false;

@@ -34,7 +34,10 @@ namespace vysionc
         //[volatile] [TYPE] [ID] [=] [EXPR] [;]
         //^
         int name_end = -1;
-        int typed_start = ParserStatement::Is(T, cursor, LexerIds::VOLATILE) ? cursor + 1 : cursor;
+        int declaration_start = ParserStatement::Is(T, cursor, LexerIds::YIELD) ? cursor + 1 : cursor;
+        int typed_start = ParserStatement::Is(T, declaration_start, LexerIds::VOLATILE)
+                              ? declaration_start + 1
+                              : declaration_start;
         if(!ParserStatement::ParseTypedName(*this, T, typed_start, name_end))
         {
             return false;

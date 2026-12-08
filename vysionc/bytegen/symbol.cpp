@@ -64,6 +64,21 @@ namespace vysionc
             return nullptr;
         }
 
+        LocalVariable* LocalScopes::Find_Generator_Binding() const
+        {
+            for (auto scope = __Scopes.rbegin(); scope != __Scopes.rend(); ++scope)
+            {
+                for (auto variable = scope->rbegin(); variable != scope->rend(); ++variable)
+                {
+                    if ((*variable)->is_generator_binding)
+                    {
+                        return variable->get();
+                    }
+                }
+            }
+            return nullptr;
+        }
+
         std::vector<const LocalVariable*> LocalScopes::In_Destruction_Order(size_t from_depth) const
         {
             std::vector<const LocalVariable*> variables;

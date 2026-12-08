@@ -24,6 +24,8 @@ namespace vysionc
     nodes::ExprStatement::~ExprStatement() {}
     nodes::LetTupleStatement::LetTupleStatement() {}
     nodes::LetTupleStatement::~LetTupleStatement() {}
+    nodes::YieldWhenStatement::YieldWhenStatement() {}
+    nodes::YieldWhenStatement::~YieldWhenStatement() {}
 
     std::unique_ptr<nodes::node> Ast_func::Transform_Statement()
     {
@@ -56,8 +58,23 @@ namespace vysionc
         {
             return Transform_ReturnStatement();
         }
-        if(Check_Token(LexerIds::YIELD))
+        if(ParserStatement::IsWord(__tokens, __Cursor, "when"))
         {
+            return Transform_YieldWhenStatement();
+        }
+        if(Check_Token(LexerIds::YIELD) &&
+           !ParserStatement::Is(__tokens, __Cursor + 1, LexerIds::DOT) &&
+           !ParserStatement::Is(__tokens, __Cursor + 1, LexerIds::OP_MEMBER_ACCESS))
+        {
+            auto variable = Node_Cast<nodes::VarDecl>(Transform_Vardecl());
+            if(variable && variable->is_yield)
+            {
+                auto statement = std::make_unique<nodes::ExprStatement>();
+                statement->id = vysionc::AstIds::STATEMENT;
+                statement->value = std::move(variable);
+                return statement;
+            }
+            __Cursor = start;
             return Transform_YieldStatement();
         }
         if(Check_Token(LexerIds::SYNC))
@@ -87,10 +104,23 @@ namespace vysionc
 
         __Cursor = start;
         statement->value = Transform_Expression();
-        if(!statement->value || !Match_Token(LexerIds::SEMICOLON))
+        if(!statement->value)
         {
             __Cursor = start;
             return nullptr;
+        }
+        if(!Match_Token(LexerIds::SEMICOLON))
+        {
+            const bool yield_back = ParserStatement::Is(__tokens, start, LexerIds::YIELD) &&
+                                    (ParserStatement::Is(__tokens, start + 1, LexerIds::DOT) ||
+                                     ParserStatement::Is(__tokens, start + 1, LexerIds::OP_MEMBER_ACCESS)) &&
+                                    ParserStatement::IsWord(__tokens, start + 2, "back") &&
+                                    Check_Token(LexerIds::RIGHT_BRACE);
+            if(!yield_back)
+            {
+                __Cursor = start;
+                return nullptr;
+            }
         }
         return statement;
     }
@@ -424,6 +454,39 @@ namespace vysionc
             return nullptr;
         }
         return stmt;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_YieldWhenStatement()
+    {
+        int start = __Cursor;
+        if(!ParserStatement::IsWord(__tokens, __Cursor, "when"))
+        {
+            return nullptr;
+        }
+        Advance_Token();
+        if(!Match_Token(LexerIds::YIELD) ||
+           (!Match_Token(LexerIds::DOT) && !Match_Token(LexerIds::OP_MEMBER_ACCESS)) ||
+           !ParserStatement::IsWord(__tokens, __Cursor, "update"))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        Advance_Token();
+        if(!Match_Token(LexerIds::LEFT_PAREN) || !Match_Token(LexerIds::RIGHT_PAREN))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+
+        auto statement = std::make_unique<nodes::YieldWhenStatement>();
+        statement->id = vysionc::AstIds::YIELD_WHEN_STATEMENT;
+        statement->body = Node_Cast<nodes::Block>(Transform_Block());
+        if(!statement->body)
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        return statement;
     }
 
     std::unique_ptr<nodes::node> Ast_func::Transform_BreakStatement()

@@ -78,6 +78,7 @@ namespace vysionc
             std::string name = "";
             std::unique_ptr<Type> type;
             bool is_volatile = false;
+            bool is_yield = false;
             std::unique_ptr<Expr> init;
         };
 
@@ -102,6 +103,7 @@ namespace vysionc
             bool is_final = false;
             bool is_async = false;
             bool is_sync = false;
+            bool is_yield = false;
             std::unique_ptr<Type> return_type;
             std::vector<std::unique_ptr<item>> params;
             std::unique_ptr<Block> body;
@@ -369,6 +371,14 @@ namespace vysionc
             ~YieldStatement();
 
             std::unique_ptr<Expr> value;
+        };
+
+        struct YieldWhenStatement : Statement
+        {
+            YieldWhenStatement();
+            ~YieldWhenStatement();
+
+            std::unique_ptr<Block> body;
         };
 
         struct BreakStatement : Statement
@@ -653,6 +663,7 @@ namespace vysionc
             bool is_final = false;
             bool is_async = false;
             bool is_sync = false;
+            bool is_yield = false;
         };
 
         struct VariableModifiers : node

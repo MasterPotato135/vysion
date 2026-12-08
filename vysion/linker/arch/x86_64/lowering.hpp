@@ -62,6 +62,12 @@ namespace vysionc
                 bool Emit_Syscall(opcodes op);
                 bool Emit_Import_Call(opcodes op);
                 bool Emit_Task_Create(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Generator_Create(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Generator_Next(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Generator_Free(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Generator_Cancelled(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Generator_Yield(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Generator_Done(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Task_Input_Create(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Task_Start(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Await(uint32_t index, const std::vector<DecodedOperand>& operands);

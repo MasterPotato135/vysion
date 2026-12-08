@@ -65,6 +65,10 @@ namespace vysionc
         int start = __Cursor;
         auto var = std::make_unique<nodes::VarDecl>();
         var->id = vysionc::AstIds::VAR_DECL;
+        if(Match_Token(LexerIds::YIELD))
+        {
+            var->is_yield = true;
+        }
         if(Match_Token(LexerIds::VOLATILE))
         {
             var->is_volatile = true;
@@ -126,6 +130,7 @@ namespace vysionc
             func->is_final = mods->is_final;
             func->is_async = mods->is_async;
             func->is_sync = mods->is_sync;
+            func->is_yield = mods->is_yield;
         }
 
         func->return_type = Node_Cast<nodes::Type>(Transform_Type());
@@ -665,6 +670,10 @@ namespace vysionc
             else if(id == LexerIds::SYNC)
             {
                 mods->is_sync = true;
+            }
+            else if(id == LexerIds::YIELD)
+            {
+                mods->is_yield = true;
             }
             else
             {

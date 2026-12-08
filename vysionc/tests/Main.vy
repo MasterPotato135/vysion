@@ -10,6 +10,13 @@ public class Main
         return await value;
     }
 
+    public static yield int values()
+    {
+        yield 1;
+        yield 2;
+        yield 3;
+    }
+
     public static promise<int> forward(promise<int> value)
     {
         return value;
@@ -49,10 +56,17 @@ public class Main
         int second_result = await second;
         int async_result = await async_forwarded;
         int replacement_result = await replaced;
+        yield int item = values();
+        int total = 0;
+        when yield.update()
+        {
+            total += yield.back();
+        }
         promise<char[]> input = system.console_input();
         char[] line = await input;
 
-        if (first_result == 7 && second_result == 7 && async_result == 7 && replacement_result == 7)
+        if (first_result == 7 && second_result == 7 && async_result == 7 && replacement_result == 7 &&
+            total == 6)
         {
             system.output(0, "PASS", 4);
         }
