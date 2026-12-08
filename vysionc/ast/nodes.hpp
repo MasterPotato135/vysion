@@ -446,6 +446,8 @@ namespace vysionc
             bool is_sealed = false;
             bool is_partial = false;
             bool is_unique = false;
+            // True for classes declared as 'static class': a namespace of static members only.
+            bool is_static_class = false;
             // `public` written explicitly before the class: only a public class can hold the Entry Point.
             bool is_public = false;
             std::vector<std::unique_ptr<namespace_access>> bases;

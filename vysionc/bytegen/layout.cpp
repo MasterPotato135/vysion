@@ -86,6 +86,12 @@ namespace vysionc
             return Primitive_Layout(type.base);
         }
 
+        bool Is_Managed_Char_Array(const TypeInfo& type)
+        {
+            return type.base == LexerIds::CHAR && type.arrays == 1 && type.pointers == 0 &&
+                   type.references == 0 && !type.is_promise && !type.is_generator;
+        }
+
         Reg Register_For_Layout(const TypeLayout& layout, Column column)
         {
             if (!layout.Is_Scalar() || layout.klass == ValueClass::Float)

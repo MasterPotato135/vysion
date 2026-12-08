@@ -524,7 +524,7 @@ namespace vysionc
         symbol->declaration = &function;
         symbol->type = function.return_type.get();
         symbol->signature = Signature_Of(function.params);
-        symbol->is_static = function.is_static;
+        symbol->is_static = function.is_static || (owner != nullptr && owner->is_static_class);
         symbol->is_constant = Is_Constant_Declaration(function);
         symbol->owner = owner;
         symbol->access = access;
@@ -631,6 +631,7 @@ namespace vysionc
         symbol->declaration = &cls;
         symbol->is_sealed = sealed || cls.is_sealed;
         symbol->is_public = cls.is_public;
+        symbol->is_static_class = cls.is_static_class;
         symbol->owner = owner;
         symbol->access = access;
         symbol->home = &parent;
@@ -725,7 +726,7 @@ namespace vysionc
                     member_symbol->type = type;
                     member_symbol->owner = class_symbol;
                     member_symbol->access = class_member.access;
-                    member_symbol->is_static = inner.id == vysionc::AstIds::FIELD_DECL &&
+                    member_symbol->is_static = class_symbol->is_static_class || inner.id == vysionc::AstIds::FIELD_DECL &&
                                                static_cast<const nodes::FieldDecl&>(inner).is_static;
                     member_symbol->home = body;
                     Declare(*body, std::move(member_symbol), inner);

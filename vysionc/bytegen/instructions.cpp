@@ -80,6 +80,7 @@ namespace vysionc
                 set({opcodes::memcmp}, {R, R, R, R});
                 set({opcodes::alloc, opcodes::realloc}, {R, R});
                 set({opcodes::free}, {R});
+                set({opcodes::obj_new}, {R, I});
 
                 // Arrays and iterators
                 set({opcodes::newarr}, {R, T, R});
@@ -145,6 +146,7 @@ namespace vysionc
                 set({opcodes::task_input_create}, {R});
                 set({opcodes::task_retain, opcodes::task_release}, {R});
                 set({opcodes::task_worker_release}, {W});
+                set({opcodes::managed_retain, opcodes::managed_release}, {R});
                 set({opcodes::async_context}, {W});
                 set({opcodes::async_result}, {W, R});
                 set({opcodes::generator_context, opcodes::generator_done}, {W});

@@ -362,6 +362,13 @@ namespace vysionc
                     return Generate_Node(*primary->value);
                 }
             }
+            if (const auto* created = dynamic_cast<const nodes::NewExpr*>(&expr))
+            {
+                if (!created->is_array)
+                {
+                    return New_Object(*created);
+                }
+            }
             __Fn.Ctx().Error("expressão ainda não suportada pelo gerador de bytecode");
             return std::nullopt;
         }
@@ -444,6 +451,11 @@ namespace vysionc
 
             __Fn.Emit().Emit(is_char_array ? opcodes::task_await_ptr : opcodes::task_await,
                              {Operand::Register(promise->reg), Operand::Register(task_result->reg)});
+            if (is_char_array)
+            {
+                __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(task_result->reg)});
+                task_result->owns_managed_reference = true;
+            }
 
             if (!has_mut_args)
             {
@@ -505,6 +517,109 @@ namespace vysionc
             tuple.type = TypeInfo::Tuple(tuple_types);
             Release(*promise);
             return tuple;
+        }
+
+        // Heap size of a class instance: its instance fields in declaration order, each aligned,
+        // and the total rounded to 8 bytes. Fields the generator does not emit yet fail here.
+        static bool Instance_Size(Context& ctx, const Symbol& klass, uint32_t& size)
+        {
+            size = 0;
+            const nodes::ClassDecl* decl = klass.Class();
+            if (decl == nullptr || !decl->body)
+            {
+                return true;
+            }
+            for (const auto& member : decl->body->members)
+            {
+                const auto* class_member = dynamic_cast<const nodes::ClassMember*>(member.get());
+                if (class_member == nullptr || !class_member->member)
+                {
+                    continue;
+                }
+                const auto* field = dynamic_cast<const nodes::FieldDecl*>(class_member->member.get());
+                if (field == nullptr || field->is_static)
+                {
+                    continue;
+                }
+                if (field->init)
+                {
+                    ctx.Error("inicializador de campo de instância ainda não suportado: " + field->name);
+                    return false;
+                }
+                if (!field->type)
+                {
+                    ctx.Error("campo sem tipo: " + field->name);
+                    return false;
+                }
+                TypeLayout layout = Layout_Of(ctx.types.From_Type(*field->type));
+                if (layout.Is_Void() || layout.klass == ValueClass::Aggregate || layout.align == 0)
+                {
+                    ctx.Error("tipo de campo ainda não suportado: " + field->name);
+                    return false;
+                }
+                size = (size + layout.align - 1) / layout.align * layout.align + layout.size;
+            }
+            size = (size + 7) / 8 * 8;
+            return true;
+        }
+
+        std::optional<Value> ExpressionGen::New_Object(const nodes::NewExpr& expr)
+        {
+            Context& ctx = __Fn.Ctx();
+            TypeInfo type = expr.type ? ctx.types.From_Type(*expr.type) : TypeInfo();
+            if (type.klass == nullptr || type.is_unknown || type.pointers > 0 || type.arrays > 0)
+            {
+                ctx.Error("new só é gerado para instâncias de classe");
+                return std::nullopt;
+            }
+            if (type.klass->is_static_class)
+            {
+                ctx.Error("classe estática não pode ser instanciada: " + type.klass->name);
+                return std::nullopt;
+            }
+
+            // Only the implicit or '= default' constructor can run for now.
+            bool trivial_constructor = true;
+            if (type.klass->body)
+            {
+                for (Symbol* constructor : type.klass->body->Find_Local("<constructor>"))
+                {
+                    const auto* declaration = constructor->declaration
+                        ? static_cast<const nodes::ConstructorDecl*>(constructor->declaration)
+                        : nullptr;
+                    if (declaration == nullptr || !declaration->is_default)
+                    {
+                        trivial_constructor = false;
+                    }
+                }
+            }
+            if (!expr.args.empty() || !trivial_constructor)
+            {
+                ctx.Error("construtor com argumentos ainda não suportado pelo gerador de bytecode: " +
+                          type.klass->name);
+                return std::nullopt;
+            }
+
+            uint32_t size = 0;
+            if (!Instance_Size(ctx, *type.klass, size))
+            {
+                return std::nullopt;
+            }
+
+            std::optional<Reg> reg = __Fn.Temps().Acquire(8, false);
+            if (!reg)
+            {
+                ctx.Error("sem registrador temporário para new");
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::obj_new, {Operand::Register(*reg), Operand::Immediate(size)});
+
+            Value result;
+            result.reg = *reg;
+            result.type = type;
+            result.layout = Pointer_Layout();
+            result.owned = true;
+            return result;
         }
 
         std::optional<Value> ExpressionGen::Immediate(int64_t value, const TypeInfo& type)
@@ -586,8 +701,12 @@ namespace vysionc
             value.items.clear();
             if (value.owns_managed_reference && value.reg != Reg::None)
             {
-                __Fn.Emit().Emit(value.type.is_generator ? opcodes::iter_free : opcodes::task_release,
-                                 {Operand::Register(value.reg)});
+                opcodes release = value.type.is_generator
+                                      ? opcodes::iter_free
+                                      : value.type.is_promise
+                                            ? opcodes::task_release
+                                            : opcodes::managed_release;
+                __Fn.Emit().Emit(release, {Operand::Register(value.reg)});
                 value.owns_managed_reference = false;
             }
             if (value.owned)
@@ -661,6 +780,11 @@ namespace vysionc
                     __Fn.Emit().Emit(opcodes::task_retain, {Operand::Register(value->reg)});
                     value->owns_managed_reference = true;
                 }
+                else if (Is_Managed_Char_Array(local->type))
+                {
+                    __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(value->reg)});
+                    value->owns_managed_reference = true;
+                }
                 return value;
             }
 
@@ -699,6 +823,11 @@ namespace vysionc
                 if (type.is_promise)
                 {
                     __Fn.Emit().Emit(opcodes::task_retain, {Operand::Register(value->reg)});
+                    value->owns_managed_reference = true;
+                }
+                else if (Is_Managed_Char_Array(type))
+                {
+                    __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(value->reg)});
                     value->owns_managed_reference = true;
                 }
                 return value;
@@ -792,6 +921,18 @@ namespace vysionc
                     __Fn.Emit().Emit(opcodes::task_release, {Operand::Register(previous->reg)});
                     Release(*previous);
                 }
+                else if (Is_Managed_Char_Array(local->type) && local->is_initialized)
+                {
+                    std::optional<Value> previous = Acquire_Value(local->type, local->layout);
+                    if (!previous)
+                    {
+                        return false;
+                    }
+                    __Fn.Emit().Emit(opcodes::loadlocal,
+                                     {Operand::Register(previous->reg), Operand::Word(local->frame_offset)});
+                    __Fn.Emit().Emit(opcodes::managed_release, {Operand::Register(previous->reg)});
+                    Release(*previous);
+                }
                 __Fn.Emit().Emit(opcodes::storelocal,
                                  {Operand::Word(local->frame_offset), Operand::Register(value.reg)});
                 local->is_initialized = true;
@@ -824,6 +965,19 @@ namespace vysionc
                                      {Operand::Register(address->reg), Operand::Register(value.reg)});
                     Release(*address);
                     return true;
+                }
+                if (Is_Managed_Char_Array(type))
+                {
+                    std::optional<Value> previous = Acquire_Value(type, info->layout);
+                    if (!previous)
+                    {
+                        return false;
+                    }
+                    __Fn.Emit().Emit(opcodes::ld,
+                                     {Operand::Register(previous->reg),
+                                      Operand::Reference(SectionKind::Data, info->data_offset)});
+                    __Fn.Emit().Emit(opcodes::managed_release, {Operand::Register(previous->reg)});
+                    Release(*previous);
                 }
                 __Fn.Emit().Emit(opcodes::wr, {Operand::Reference(SectionKind::Data, info->data_offset),
                                                Operand::Register(value.reg)});
@@ -895,9 +1049,13 @@ namespace vysionc
             }
             std::string decoded = Unescape(text);
 
-            // Layout in .ro: length (u64 little-endian), bytes and a null terminator.
-            // The pointer points to the bytes, right after the length.
+            // Layout in .ro: immortal reference count, length, bytes and a null terminator.
+            // The pointer points to the bytes, right after the 16-byte header.
             std::vector<uint8_t> bytes;
+            for (int i = 0; i < 8; ++i)
+            {
+                bytes.push_back(0xFF);
+            }
             uint64_t length = decoded.size();
             for (int i = 0; i < 8; ++i)
             {
@@ -907,7 +1065,7 @@ namespace vysionc
             bytes.push_back(0);
 
             Section& readonly = __Fn.Ctx().image.Get(SectionKind::ReadOnly);
-            uint32_t offset = readonly.Append_Element(bytes, "str") + 8;
+            uint32_t offset = readonly.Append_Element(bytes, "str") + 16;
 
             TypeInfo type;
             type.base = LexerIds::CHAR;
@@ -922,6 +1080,7 @@ namespace vysionc
             __Fn.Emit().Emit(opcodes::ldi, {Operand::Register(value->reg),
                                             Operand::Reference(SectionKind::ReadOnly, offset,
                                                                OperandKind::Immediate)});
+            value->owns_managed_reference = true;
             return value;
         }
 
@@ -1175,17 +1334,18 @@ namespace vysionc
                 result = *combined;
             }
 
-            bool promise_target = false;
+            bool managed_target = false;
             if (LocalVariable* local = __Fn.Locals().Find(name))
             {
-                promise_target = local->type.is_promise;
+                managed_target = local->type.is_promise || Is_Managed_Char_Array(local->type);
             }
             else
             {
                 const Symbol* symbol = nullptr;
                 if (Find_Global(name, &symbol) != nullptr && symbol != nullptr)
                 {
-                    promise_target = __Fn.Ctx().types.From_Symbol(*symbol).is_promise;
+                    TypeInfo type = __Fn.Ctx().types.From_Symbol(*symbol);
+                    managed_target = type.is_promise || Is_Managed_Char_Array(type);
                 }
             }
 
@@ -1194,7 +1354,7 @@ namespace vysionc
                 Release(result);
                 return std::nullopt;
             }
-            if (promise_target)
+            if (managed_target)
             {
                 Release(result);
                 return Load_Variable(name, expr);

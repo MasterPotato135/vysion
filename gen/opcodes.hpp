@@ -835,6 +835,9 @@ enum class opcodes : uint16_t
     generator_cancelled,
     generator_yield,
     generator_done,
+    managed_retain,
+    managed_release,
+    obj_new,
 
     opcode_count,
 };

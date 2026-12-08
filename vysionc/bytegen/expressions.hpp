@@ -47,6 +47,8 @@ namespace vysionc
             std::optional<Value> Await_Value(Value promise);
 
             std::optional<Value> Immediate(int64_t value, const TypeInfo& type);
+            // new Class() for a non-static class: the instance is allocated on the heap.
+            std::optional<Value> New_Object(const nodes::NewExpr& expr);
             std::optional<Value> Acquire_Value(const TypeInfo& type, const TypeLayout& layout);
 
             // Converts to another size (trunc/sext/zext). CONSUMES the received value:

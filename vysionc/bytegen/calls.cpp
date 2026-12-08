@@ -340,9 +340,13 @@ namespace vysionc
                 {
                     return std::nullopt;
                 }
-                if (parameter.t && ctx.types.From_Type(*parameter.t).is_promise)
+                if (parameter.t)
                 {
-                    value->owns_managed_reference = false;
+                    TypeInfo parameter_type = ctx.types.From_Type(*parameter.t);
+                    if (parameter_type.is_promise || Is_Managed_Char_Array(parameter_type))
+                    {
+                        value->owns_managed_reference = false;
+                    }
                 }
                 __Fn.Emit().Emit(opcodes::push, {Operand::Register(value->reg)});
                 __Expr.Release(*value);
@@ -419,6 +423,8 @@ namespace vysionc
                 }
                 __Fn.Emit().Emit(opcodes::task_await_ptr,
                                  {Operand::Register(task->reg), Operand::Register(result->reg)});
+                __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(result->reg)});
+                result->owns_managed_reference = true;
                 __Expr.Release(*task);
                 return result;
             }
@@ -642,7 +648,7 @@ namespace vysionc
             Value value;
             value.type = result_type;
             value.layout = result;
-            value.owns_managed_reference = result_type.is_promise;
+            value.owns_managed_reference = result_type.is_promise || Is_Managed_Char_Array(result_type);
 
             if (result.Is_Void() || result.size == 0)
             {

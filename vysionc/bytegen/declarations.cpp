@@ -121,6 +121,14 @@ namespace vysionc
                         ok = false;
                     }
                 }
+                else if (const auto* static_class = dynamic_cast<const nodes::StaticClassDecl*>(class_member->member.get()))
+                {
+                    // A static class is a namespace: its functions are emitted as plain functions.
+                    if (static_class->cls && !Emit_Class(*static_class->cls, scope))
+                    {
+                        ok = false;
+                    }
+                }
                 // Fields, properties and constructors are not generated yet.
             }
             return ok;

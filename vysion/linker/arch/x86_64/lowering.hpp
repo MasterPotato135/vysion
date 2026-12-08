@@ -61,6 +61,7 @@ namespace vysionc
                 bool Emit_Exit(bytegen::Reg reg);
                 bool Emit_Syscall(opcodes op);
                 bool Emit_Import_Call(opcodes op);
+                bool Emit_Object_New(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Task_Create(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Generator_Create(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Generator_Next(uint32_t index, const std::vector<DecodedOperand>& operands);
@@ -76,6 +77,8 @@ namespace vysionc
                 bool Emit_Task_Retain(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Task_Release(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Task_Worker_Release(uint32_t index, const std::vector<DecodedOperand>& operands);
+                bool Emit_Managed_Retain(uint32_t index, Gpr value);
+                bool Emit_Managed_Release(uint32_t index, Gpr value);
                 void Emit_Task_Reference_Drop(uint32_t index, Gpr task);
                 bool Emit_Task_Input_Worker();
                 void Emit_Abort_If_Zero(Gpr value, uint32_t owner);

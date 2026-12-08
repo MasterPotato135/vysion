@@ -300,6 +300,16 @@ namespace vysionc
                     continue;
                 }
 
+                // A static class is a namespace: only static functions and nested static classes.
+                if(decl.is_static_class &&
+                   (class_member.member->id == vysionc::AstIds::CONSTRUCTOR_DECL ||
+                    (class_member.member->id == vysionc::AstIds::FIELD_DECL &&
+                     !static_cast<const nodes::FieldDecl&>(*class_member.member).is_static)))
+                {
+                    Error(DiagnosticKind::INVALID_CONTEXT, class_member.member.get(), cls.name,
+                          "A classe estática '" + cls.name + "' só pode conter membros estáticos.");
+                }
+
                 const nodes::node& inner = *class_member.member;
                 switch(inner.id)
                 {
@@ -1560,8 +1570,14 @@ namespace vysionc
                     }
                 }
 
+                if(result.type.klass && result.type.klass->is_static_class && !created.is_array)
+                {
+                    Error(DiagnosticKind::INVALID_CONTEXT, &expression, result.type.klass->name,
+                          "A classe estática '" + result.type.klass->name + "' não pode ser instanciada.");
+                }
+
                 // new Class(...) must match one of the class constructors.
-                if(created.type && !created.is_array && result.type.klass && !result.type.is_unknown &&
+                if(created.type && !created.is_array && result.type.klass && !result.type.klass->is_static_class && !result.type.is_unknown &&
                    result.type.pointers == 0 && result.type.arrays == 0)
                 {
                     Check_Constructor_Call(*result.type.klass, expression, arguments);

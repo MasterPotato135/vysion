@@ -296,6 +296,10 @@ namespace vysionc
         auto decl = std::make_unique<nodes::StaticClassDecl>();
         decl->id = vysionc::AstIds::STATIC_CLASS_DECL;
         decl->cls = Node_Cast<nodes::ClassDecl>(Transform_ClassDecl());
+        if(decl->cls)
+        {
+            decl->cls->is_static_class = true;
+        }
         if(!decl->cls)
         {
             __Cursor = start;

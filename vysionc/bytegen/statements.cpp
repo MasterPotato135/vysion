@@ -56,7 +56,7 @@ namespace vysionc
                     continue;
                 }
 
-                if (!local->type.is_promise)
+                if (!local->type.is_promise && !Is_Managed_Char_Array(local->type))
                 {
                     continue;
                 }
@@ -67,7 +67,8 @@ namespace vysionc
                 }
                 __Fn.Emit().Emit(opcodes::loadlocal,
                                  {Operand::Register(value->reg), Operand::Word(local->frame_offset)});
-                __Fn.Emit().Emit(opcodes::task_release, {Operand::Register(value->reg)});
+                __Fn.Emit().Emit(local->type.is_promise ? opcodes::task_release : opcodes::managed_release,
+                                 {Operand::Register(value->reg)});
                 __Expr.Release(*value);
             }
             return true;

@@ -36,6 +36,7 @@ namespace vysionc
         TypeLayout Primitive_Layout(LexerIds id);
         TypeLayout Pointer_Layout();
         TypeLayout Layout_Of(const TypeInfo& type);
+        bool Is_Managed_Char_Array(const TypeInfo& type);
 
         // Register that fits the layout, or None when the type does not fit in a register.
         Reg Register_For_Layout(const TypeLayout& layout, Column column);

@@ -101,10 +101,12 @@ namespace vysionc
                            op == opcodes::task_input_create || op == opcodes::task_await_ptr ||
                            op == opcodes::task_retain || op == opcodes::task_release ||
                            op == opcodes::task_worker_release || op == opcodes::generator_create ||
+                           op == opcodes::managed_retain || op == opcodes::managed_release ||
                            op == opcodes::generator_context || op == opcodes::generator_arg ||
                            op == opcodes::generator_cancelled || op == opcodes::generator_yield ||
                            op == opcodes::generator_done || op == opcodes::iter_next ||
-                           op == opcodes::iter_value || op == opcodes::iter_free;
+                           op == opcodes::iter_value || op == opcodes::iter_free ||
+                           op == opcodes::obj_new;
                 }
 
                 bool Is_System(opcodes op)
@@ -482,7 +484,15 @@ namespace vysionc
                     }
                     else if (inst.op == opcodes::task_release || inst.op == opcodes::task_worker_release)
                     {
-                        local_labels += 2;
+                        local_labels += 3;
+                    }
+                    else if (inst.op == opcodes::managed_retain || inst.op == opcodes::managed_release)
+                    {
+                        ++local_labels;
+                    }
+                    else if (inst.op == opcodes::obj_new)
+                    {
+                        ++local_labels;
                     }
                     else if (inst.op == opcodes::generator_create)
                     {
@@ -736,6 +746,15 @@ namespace vysionc
                     case opcodes::task_worker_release:
                         return Emit_Task_Worker_Release(index, ops);
 
+                    case opcodes::obj_new:
+                        return Emit_Object_New(index, ops);
+
+                    case opcodes::managed_retain:
+                        return Emit_Managed_Retain(index, Native(ops[0].reg));
+
+                    case opcodes::managed_release:
+                        return Emit_Managed_Release(index, Native(ops[0].reg));
+
                     case opcodes::async_context:
                         __As.Op_Rbp(encoding::kMovStore, 8, Gpr::Rcx, false, Local(ops[0].value));
                         return true;
@@ -752,6 +771,9 @@ namespace vysionc
                         __As.Arith_Imm(extension::kAdd, Gpr::R11, 16);
                         __As.Op_Reg(encoding::kAdd, 8, Gpr::R11, Gpr::R10, false);
                         __As.Op_Base(encoding::kMovStore, 8, Native(ops[1].reg), Gpr::R10);
+                        __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
+                        __As.Mov_Imm(Gpr::R11, 8, 1);
+                        __As.Op_Base(encoding::kMovStore, 8, Gpr::R11, Gpr::R10);
                         return true;
                     }
 
@@ -1029,10 +1051,34 @@ namespace vysionc
                 return true;
             }
 
+            bool Lowering::Emit_Object_New(uint32_t index, const std::vector<DecodedOperand>& operands)
+            {
+                // Heap block: [refcount (8)][reserved (8)][instance data]. The reference points at the
+                // data, 16 bytes after the block start, the same layout managed values use. calloc
+                // zeroes the whole block, so fields start at zero without a separate memset.
+                const uint32_t size = static_cast<uint32_t>(operands[1].value);
+                __As.Push(Gpr::R12);
+                __Depth += 8;
+
+                __As.Mov_Imm(Gpr::Rcx, 8, 1);
+                __As.Mov_Imm(Gpr::Rdx, 8, 16 + size);
+                SystemCall allocate{"msvcrt.dll", "calloc", 2};
+                Call_Import(__Environment.imports.Add(allocate));
+                Emit_Abort_If_Zero(Gpr::Rax, index);
+                Mov(Gpr::R12, Gpr::Rax);
+                __As.Mov_Imm(Gpr::R10, 8, 1);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R10, Gpr::R12);
+                __As.Arith_Imm(extension::kAdd, Gpr::R12, 16);
+                Mov(Native(operands[0].reg), Gpr::R12);
+                __As.Pop(Gpr::R12);
+                __Depth -= 8;
+                return true;
+            }
+
             bool Lowering::Emit_Task_Create(uint32_t index, const std::vector<DecodedOperand>& operands)
             {
                 uint32_t count = static_cast<uint32_t>(operands[2].value);
-                uint32_t allocation_size = 32 + count * 8;
+                uint32_t allocation_size = 40 + count * 8;
                 __As.Push(Gpr::R12);
                 __Depth += 8;
 
@@ -1059,6 +1105,12 @@ namespace vysionc
                     __As.Arith_Imm(extension::kAdd, Gpr::R10, static_cast<int32_t>(16 + 8 * i));
                     __As.Op_Base(encoding::kMovStore, 8, Gpr::R11, Gpr::R10);
                 }
+                Mov(Gpr::R10, Gpr::R12);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, static_cast<int32_t>(16 + 8 * count));
+                __As.Mov_Imm(Gpr::R11, 8, 0);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R11, Gpr::R10);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R11, Gpr::R10);
 
                 __As.Mov_Imm(Gpr::Rcx, 8, 0);
                 __As.Mov_Imm(Gpr::Rdx, 8, 0);
@@ -1401,7 +1453,7 @@ namespace vysionc
                 __As.Push(Gpr::R12);
                 __Depth += 8;
 
-                __As.Mov_Imm(Gpr::Rcx, 8, 32);
+                __As.Mov_Imm(Gpr::Rcx, 8, 40);
                 SystemCall allocate{"msvcrt.dll", "malloc", 1};
                 Call_Import(__Environment.imports.Add(allocate));
                 Emit_Abort_If_Zero(Gpr::Rax, index);
@@ -1418,6 +1470,8 @@ namespace vysionc
                 Mov(Gpr::R10, Gpr::R12);
                 __As.Arith_Imm(extension::kAdd, Gpr::R10, 16);
                 __As.Mov_Imm(Gpr::R11, 8, 0);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R11, Gpr::R10);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
                 __As.Op_Base(encoding::kMovStore, 8, Gpr::R11, Gpr::R10);
 
                 __As.Mov_Imm(Gpr::Rcx, 8, 0);
@@ -1586,6 +1640,104 @@ namespace vysionc
                 return true;
             }
 
+            bool Lowering::Emit_Managed_Retain(uint32_t index, Gpr value)
+            {
+                const uint32_t done = __Next_Local_Label++;
+                __As.Push(Gpr::R12);
+                __Depth += 8;
+                Mov(Gpr::R12, value);
+
+                __As.Push(Gpr::Rax);
+                __As.Push(Gpr::Rcx);
+                __As.Push(Gpr::Rdx);
+                __As.Push(Gpr::R8);
+                __As.Push(Gpr::R9);
+                __As.Push(Gpr::R10);
+                __As.Push(Gpr::R11);
+                __Depth += 56;
+
+                __As.Op_Reg(encoding::kTest, 8, Gpr::R12, Gpr::R12, false);
+                __As.Jump_If(Condition::Equal, done, index, __Near[index] != 0);
+
+                Mov(Gpr::R10, Gpr::R12);
+                __As.Arith_Imm(extension::kSub, Gpr::R10, 16);
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::R11, Gpr::R10);
+                __As.Mov_Imm(Gpr::R10, 8, -1);
+                __As.Op_Reg(encoding::kCmp, 8, Gpr::R10, Gpr::R11, false);
+                __As.Jump_If(Condition::Equal, done, index, __Near[index] != 0);
+
+                Mov(Gpr::R10, Gpr::R12);
+                __As.Arith_Imm(extension::kSub, Gpr::R10, 16);
+                __As.Mov_Imm(Gpr::R11, 8, 1);
+                __As.Lock_Op_Base(encoding::kXadd, 8, Gpr::R11, Gpr::R10);
+
+                __As.Bind(done);
+                __As.Pop(Gpr::R11);
+                __As.Pop(Gpr::R10);
+                __As.Pop(Gpr::R9);
+                __As.Pop(Gpr::R8);
+                __As.Pop(Gpr::Rdx);
+                __As.Pop(Gpr::Rcx);
+                __As.Pop(Gpr::Rax);
+                __Depth -= 56;
+                __As.Pop(Gpr::R12);
+                __Depth -= 8;
+                return true;
+            }
+
+            bool Lowering::Emit_Managed_Release(uint32_t index, Gpr value)
+            {
+                const uint32_t done = __Next_Local_Label++;
+                __As.Push(Gpr::R12);
+                __Depth += 8;
+                Mov(Gpr::R12, value);
+
+                __As.Push(Gpr::Rax);
+                __As.Push(Gpr::Rcx);
+                __As.Push(Gpr::Rdx);
+                __As.Push(Gpr::R8);
+                __As.Push(Gpr::R9);
+                __As.Push(Gpr::R10);
+                __As.Push(Gpr::R11);
+                __Depth += 56;
+
+                __As.Op_Reg(encoding::kTest, 8, Gpr::R12, Gpr::R12, false);
+                __As.Jump_If(Condition::Equal, done, index, __Near[index] != 0);
+
+                Mov(Gpr::R10, Gpr::R12);
+                __As.Arith_Imm(extension::kSub, Gpr::R10, 16);
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::R11, Gpr::R10);
+                __As.Mov_Imm(Gpr::R10, 8, -1);
+                __As.Op_Reg(encoding::kCmp, 8, Gpr::R10, Gpr::R11, false);
+                __As.Jump_If(Condition::Equal, done, index, __Near[index] != 0);
+
+                Mov(Gpr::R10, Gpr::R12);
+                __As.Arith_Imm(extension::kSub, Gpr::R10, 16);
+                __As.Mov_Imm(Gpr::R11, 8, -1);
+                __As.Lock_Op_Base(encoding::kXadd, 8, Gpr::R11, Gpr::R10);
+                __As.Mov_Imm(Gpr::R10, 8, 1);
+                __As.Op_Reg(encoding::kCmp, 8, Gpr::R10, Gpr::R11, false);
+                __As.Jump_If(Condition::NotEqual, done, index, __Near[index] != 0);
+
+                Mov(Gpr::Rcx, Gpr::R12);
+                __As.Arith_Imm(extension::kSub, Gpr::Rcx, 16);
+                SystemCall free{"msvcrt.dll", "free", 1};
+                Call_Import(__Environment.imports.Add(free));
+
+                __As.Bind(done);
+                __As.Pop(Gpr::R11);
+                __As.Pop(Gpr::R10);
+                __As.Pop(Gpr::R9);
+                __As.Pop(Gpr::R8);
+                __As.Pop(Gpr::Rdx);
+                __As.Pop(Gpr::Rcx);
+                __As.Pop(Gpr::Rax);
+                __Depth -= 56;
+                __As.Pop(Gpr::R12);
+                __Depth -= 8;
+                return true;
+            }
+
             void Lowering::Emit_Task_Reference_Drop(uint32_t index, Gpr task)
             {
                 const uint32_t done = __Next_Local_Label++;
@@ -1617,6 +1769,24 @@ namespace vysionc
                 SystemCall close_thread{"kernel32.dll", "CloseHandle", 1};
                 Call_Import(__Environment.imports.Add(close_thread));
                 Emit_Abort_If_Zero(Gpr::Rax, index);
+
+                Mov(Gpr::R10, Gpr::R12);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
+                __As.Op_Base(encoding::kMovLoad, 4, Gpr::R11, Gpr::R10);
+                __As.Op_Reg(encoding::kAdd, 8, Gpr::R11, Gpr::R11, false);
+                __As.Op_Reg(encoding::kAdd, 8, Gpr::R11, Gpr::R11, false);
+                __As.Op_Reg(encoding::kAdd, 8, Gpr::R11, Gpr::R11, false);
+                __As.Arith_Imm(extension::kAdd, Gpr::R11, 16);
+                __As.Op_Reg(encoding::kAdd, 8, Gpr::R11, Gpr::R12, false);
+                Mov(Gpr::R9, Gpr::R11);
+                Mov(Gpr::R10, Gpr::R9);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::R10, Gpr::R10);
+                __As.Mov_Imm(Gpr::R11, 8, 1);
+                __As.Op_Reg(encoding::kCmp, 8, Gpr::R11, Gpr::R10, false);
+                __As.Jump_If(Condition::NotEqual, done, index, __Near[index] != 0);
+                __As.Op_Base(encoding::kMovLoad, 8, Gpr::R10, Gpr::R9);
+                Emit_Managed_Release(index, Gpr::R10);
 
                 Mov(Gpr::Rcx, Gpr::R12);
                 __As.Arith_Imm(extension::kSub, Gpr::Rcx, 8);
@@ -1652,11 +1822,17 @@ namespace vysionc
                 __Depth = 0;
 
                 Mov(Gpr::R12, Gpr::Rcx);
-                __As.Mov_Imm(Gpr::Rcx, 8, 256);
+                __As.Mov_Imm(Gpr::Rcx, 8, 272);
                 SystemCall allocate{"msvcrt.dll", "malloc", 1};
                 Call_Import(__Environment.imports.Add(allocate));
                 Emit_Abort_If_Zero(Gpr::Rax, 0);
                 Mov(Gpr::R13, Gpr::Rax);
+                __As.Mov_Imm(Gpr::R10, 8, 1);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R10, Gpr::R13);
+                Mov(Gpr::R10, Gpr::R13);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
+                __As.Mov_Imm(Gpr::R11, 8, 0);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R11, Gpr::R10);
                 __As.Mov_Imm(Gpr::R14, 8, 0);
                 __As.Mov_Imm(Gpr::R15, 8, 256);
 
@@ -1678,16 +1854,17 @@ namespace vysionc
                 __As.Jump_If(Condition::Below, capacity_ok, Count(), true);
 
                 Mov(Gpr::Rcx, Gpr::R13);
+                __As.Op_Reg(encoding::kAdd, 8, Gpr::R15, Gpr::R15, false);
                 Mov(Gpr::Rdx, Gpr::R15);
-                __As.Op_Reg(encoding::kAdd, 8, Gpr::R15, Gpr::Rdx, false);
+                __As.Arith_Imm(extension::kAdd, Gpr::Rdx, 16);
                 SystemCall reallocate{"msvcrt.dll", "realloc", 2};
                 Call_Import(__Environment.imports.Add(reallocate));
                 Emit_Abort_If_Zero(Gpr::Rax, 0);
                 Mov(Gpr::R13, Gpr::Rax);
-                __As.Op_Reg(encoding::kAdd, 8, Gpr::R15, Gpr::R15, false);
 
                 __As.Bind(capacity_ok);
                 Mov(Gpr::R10, Gpr::R13);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 16);
                 __As.Op_Reg(encoding::kAdd, 8, Gpr::R14, Gpr::R10, false);
                 __As.Op_Rbp(encoding::kMovLoad, 1, Gpr::Rax, false, -33);
                 __As.Op_Base(encoding::kMovStore, 1, Gpr::Rax, Gpr::R10);
@@ -1696,12 +1873,21 @@ namespace vysionc
 
                 __As.Bind(input_done);
                 Mov(Gpr::R10, Gpr::R13);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 16);
                 __As.Op_Reg(encoding::kAdd, 8, Gpr::R14, Gpr::R10, false);
                 __As.Mov_Imm(Gpr::Rax, 4, 0);
                 __As.Op_Base(encoding::kMovStore, 1, Gpr::Rax, Gpr::R10);
-                Mov(Gpr::R10, Gpr::R12);
+                Mov(Gpr::R10, Gpr::R13);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R14, Gpr::R10);
+                Mov(Gpr::R10, Gpr::R13);
                 __As.Arith_Imm(extension::kAdd, Gpr::R10, 16);
-                __As.Op_Base(encoding::kMovStore, 8, Gpr::R13, Gpr::R10);
+                Mov(Gpr::R11, Gpr::R12);
+                __As.Arith_Imm(extension::kAdd, Gpr::R10, 16);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R10, Gpr::R11);
+                __As.Arith_Imm(extension::kAdd, Gpr::R11, 8);
+                __As.Mov_Imm(Gpr::R10, 8, 1);
+                __As.Op_Base(encoding::kMovStore, 8, Gpr::R10, Gpr::R11);
 
                 Emit_Task_Reference_Drop(Count(), Gpr::R12);
 

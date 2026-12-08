@@ -27,6 +27,8 @@ namespace vysionc
         LexerIds access = LexerIds::PUBLIC;
         bool is_static = false;
         bool is_sealed = false;
+        // Classe declarada como 'static class' (namespace de membros estaticos).
+        bool is_static_class = false;
 
         // Position of an enum member inside its enum (ENUM_MEMBER symbols only, -1 otherwise).
         int enum_index = -1;
