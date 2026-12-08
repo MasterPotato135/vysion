@@ -8,7 +8,7 @@
 using namespace vysionc;
 using namespace vysionc::bytegen;
 
-// Builds Main.main that stores 42 into a local and returns, then links it to a Windows PE.
+// Builds Main.main with interleaved loads of two arguments, then links it to a Windows PE.
 // Exit code 0 means the executable was produced; inspect the output with a PE parser.
 int main(int argc, char** argv)
 {
@@ -25,6 +25,10 @@ int main(int argc, char** argv)
     emitter.Bind(main_label);
     image.Set_Entry(image.Get(SectionKind::Code).Size());
     emitter.Emit(opcodes::enter, {Operand::Word(16)});
+    emitter.Emit(opcodes::arg, {Operand::Register(value), Operand::Word(0)});
+    emitter.Emit(opcodes::storelocal, {Operand::Word(0), Operand::Register(value)});
+    emitter.Emit(opcodes::arg, {Operand::Register(value), Operand::Word(1)});
+    emitter.Emit(opcodes::storelocal, {Operand::Word(8), Operand::Register(value)});
     emitter.Emit(opcodes::movi, {Operand::Register(value), Operand::Immediate(42)});
     emitter.Emit(opcodes::storelocal, {Operand::Word(0), Operand::Register(value)});
     emitter.Emit(opcodes::leave);

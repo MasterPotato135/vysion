@@ -90,8 +90,18 @@ if not exist "%SRC%\" (
 if exist "%RSP%" del "%RSP%"
 
 for /R "%SRC%" %%F in (*.cpp) do (
-    echo %%F | findstr /I /C:"\tests\" >nul
+    echo %%F | findstr /I /L /C:"\tests" >nul
     if errorlevel 1 echo "%%F">>"%RSP%"
+)
+
+if /I "%NAME%"=="vysion" (
+    for /R "%ROOT%vysionc" %%F in (*.cpp) do (
+        echo %%F | findstr /I /L /C:"\tests" >nul
+        if errorlevel 1 (
+            echo %%F | findstr /I /L /C:"\cli" >nul
+            if errorlevel 1 echo "%%F">>"%RSP%"
+        )
+    )
 )
 
 if not exist "%RSP%" (

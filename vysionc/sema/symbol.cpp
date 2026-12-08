@@ -9,7 +9,8 @@ namespace vysionc
 
     bool Symbol::Is_Type() const
     {
-        return (body != nullptr || kind == vysionc::AstIds::UNION_DECL || kind == vysionc::AstIds::INTERFACE_DECL) &&
+        return (body != nullptr || kind == vysionc::AstIds::UNION_DECL ||
+                kind == vysionc::AstIds::INTERFACE_DECL || kind == vysionc::AstIds::TYPEDEF_DECL) &&
                !Is_Namespace();
     }
 
@@ -39,7 +40,8 @@ namespace vysionc
 
     const nodes::ClassDecl* Symbol::Class() const
     {
-        if(kind == vysionc::AstIds::UNION_DECL || kind == vysionc::AstIds::INTERFACE_DECL)
+        if(kind == vysionc::AstIds::UNION_DECL || kind == vysionc::AstIds::INTERFACE_DECL ||
+           kind == vysionc::AstIds::TYPEDEF_DECL)
         {
             return nullptr;
         }

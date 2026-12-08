@@ -23,9 +23,12 @@ namespace vysionc
         public:
             CallGen(FunctionState& fn, ExpressionGen& expr);
 
+            // 'receiver' is required for an instance method (owner set, not static) and must be a
+            // value already held in a temporary; it is passed as argument 0, before the others.
             std::optional<Value> Call_Function(const Symbol& target,
                                                const std::vector<const nodes::Expr*>& args,
-                                               const nodes::node& origin);
+                                               const nodes::node& origin,
+                                               const Value* receiver = nullptr);
 
             // Built-in syscall (system.<name>): each argument goes to the register the
             // documentation assigns to it, and the result is read from its result register.

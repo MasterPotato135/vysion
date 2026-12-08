@@ -46,7 +46,8 @@ namespace vysionc
 
         std::optional<Value> CallGen::Call_Function(const Symbol& target,
                                                     const std::vector<const nodes::Expr*>& args,
-                                                    const nodes::node& /*origin*/)
+                                                    const nodes::node& /*origin*/,
+                                                    const Value* receiver)
         {
             // Built-in syscalls (system.<name>) have no body: they become machine instructions.
             if (target.builtin != nullptr)
@@ -66,8 +67,24 @@ namespace vysionc
                 ctx.Error("há mais argumentos do que parâmetros em " + target.name);
                 return std::nullopt;
             }
+            const bool is_method = target.owner != nullptr && !target.is_static;
+            if (is_method && receiver == nullptr)
+            {
+                ctx.Error("método de instância exige um receptor: " + target.name);
+                return std::nullopt;
+            }
+            if (!is_method && receiver != nullptr)
+            {
+                ctx.Error("receptor informado para função que não é de instância: " + target.name);
+                return std::nullopt;
+            }
             if (declaration->is_async)
             {
+                if (is_method)
+                {
+                    ctx.Error("métodos async de instância ainda não suportados: " + target.name);
+                    return std::nullopt;
+                }
                 return Call_Async_Function(target, *declaration, args);
             }
 
@@ -91,23 +108,30 @@ namespace vysionc
                 }
             }
 
-            std::optional<std::vector<Value>> values = Evaluate_Arguments(all, expected);
-            if (!values)
+            std::optional<std::vector<Value>> evaluated = Evaluate_Arguments(all, expected);
+            if (!evaluated)
             {
                 return std::nullopt;
             }
+            // The receiver is already in a temporary, so it is kept live and pushed first.
+            std::vector<Value> values;
+            if (is_method)
+            {
+                values.push_back(*receiver);
+            }
+            values.insert(values.end(), evaluated->begin(), evaluated->end());
 
-            std::vector<Reg> saved = Save_Temporaries(*values);
-            for (const Value& value : *values)
+            std::vector<Reg> saved = Save_Temporaries(values);
+            for (const Value& value : values)
             {
                 __Fn.Emit().Emit(opcodes::push, {Operand::Register(value.reg)});
             }
             __Fn.Temps().Release_All();
 
             __Fn.Emit().Emit(opcodes::call, {Operand::Label(ctx.Function_Label(target))});
-            if (!all.empty())
+            if (!values.empty())
             {
-                __Fn.Emit().Emit(opcodes::stackfree, {Operand::Word(static_cast<uint32_t>(all.size() * kSlotBytes))});
+                __Fn.Emit().Emit(opcodes::stackfree, {Operand::Word(static_cast<uint32_t>(values.size() * kSlotBytes))});
             }
 
             TypeInfo return_type = TypeInfo::Primitive(LexerIds::VOID);

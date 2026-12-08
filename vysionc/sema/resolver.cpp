@@ -1,5 +1,6 @@
 #include <sema/resolver.hpp>
 #include <builtins/namespace.hpp>
+#include <functional>
 #include <set>
 
 namespace vysionc
@@ -96,6 +97,7 @@ namespace vysionc
         __By_Declaration.clear();
         __Classes.clear();
         __Interfaces.clear();
+        __Typedefs.clear();
         __File_Scope = nullptr;
         __Stack.clear();
         __Scopes.clear();
@@ -232,6 +234,20 @@ namespace vysionc
                 Declare_Interface(static_cast<const nodes::InterfaceDecl&>(node), node, Top_Scope(), LexerIds::PUBLIC);
                 break;
 
+            case vysionc::AstIds::TYPEDEF_DECL:
+                Declare_Typedef(static_cast<const nodes::TypedefDecl&>(node), Top_Scope());
+                break;
+
+            case vysionc::AstIds::UNIQUE_DECL:
+            {
+                const auto& wrapper = static_cast<const nodes::UniqueDecl&>(node);
+                if(wrapper.typedef_decl)
+                {
+                    Declare_Typedef(*wrapper.typedef_decl, Top_Scope());
+                }
+                break;
+            }
+
             case vysionc::AstIds::NAMESPACE_DECL:
                 Declare_Namespace(static_cast<const nodes::NamespaceDecl&>(node));
                 break;
@@ -335,6 +351,87 @@ namespace vysionc
             }
         }
         return nullptr;
+    }
+
+    bool Resolver::Validate_Typedefs() const
+    {
+        std::set<const Symbol*> active;
+        std::set<const Symbol*> complete;
+        std::function<bool(const Symbol*)> visit_alias;
+        std::function<bool(const nodes::Type&, const Scope*, const nodes::TypedefDecl&)> visit_type;
+
+        visit_type = [&](const nodes::Type& type, const Scope* scope, const nodes::TypedefDecl& origin)
+        {
+            bool valid = true;
+            if(type.name && !(type.name->Names.size() == 1 && type.name->Names[0] == "atomic"))
+            {
+                Symbol* referenced = Find_Type(type.name->Names, scope);
+                if(!referenced)
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::UNDECLARED_IDENTIFIER, &origin,
+                                         Join(type.name->Names),
+                                         "O tipo '" + Join(type.name->Names) + "' usado pelo typedef não foi declarado.");
+                    valid = false;
+                }
+                else if(referenced->kind == vysionc::AstIds::TYPEDEF_DECL)
+                {
+                    valid = visit_alias(referenced) && valid;
+                }
+            }
+
+            for(const auto& argument : type.args)
+            {
+                if(argument)
+                {
+                    valid = visit_type(*argument, scope, origin) && valid;
+                }
+            }
+            return valid;
+        };
+
+        visit_alias = [&](const Symbol* symbol)
+        {
+            if(complete.count(symbol) != 0)
+            {
+                return true;
+            }
+            const auto* alias = static_cast<const nodes::TypedefDecl*>(symbol->declaration);
+            if(active.count(symbol) != 0)
+            {
+                __Diagnostics.Report(Severity::Error, DiagnosticKind::TYPE_MISMATCH, alias, alias->alias,
+                                     "Ciclo de typedef detectado para '" + alias->alias + "'.");
+                return false;
+            }
+
+            active.insert(symbol);
+            const bool valid = alias->target && visit_type(*alias->target, symbol->home, *alias);
+            active.erase(symbol);
+            complete.insert(symbol);
+            return valid;
+        };
+
+        bool valid = true;
+        for(const Symbol* alias : __Typedefs)
+        {
+            valid = visit_alias(alias) && valid;
+        }
+        return valid;
+    }
+
+    Symbol* Resolver::Declare_Typedef(const nodes::TypedefDecl& decl, Scope& parent)
+    {
+        auto symbol = std::make_unique<Symbol>();
+        symbol->name = decl.alias;
+        symbol->kind = vysionc::AstIds::TYPEDEF_DECL;
+        symbol->declaration = &decl;
+        symbol->type = decl.target.get();
+        symbol->home = &parent;
+        Symbol* declared = Declare(parent, std::move(symbol), decl);
+        if(declared)
+        {
+            __Typedefs.push_back(declared);
+        }
+        return declared;
     }
 
     Symbol* Resolver::Symbol_Of(const nodes::node* declaration) const

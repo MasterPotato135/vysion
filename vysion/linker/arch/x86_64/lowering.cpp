@@ -352,9 +352,15 @@ namespace vysionc
                     if (inst.op == opcodes::enter)
                     {
                         uint32_t arity = 0;
-                        while (i + 1 + arity < count && __Instructions[i + 1 + arity].op == opcodes::arg)
+                        // Parameter loads are interleaved with local stores in generated prologues.
+                        for (uint32_t parameter = i + 1; parameter < count &&
+                                                              __Instructions[parameter].op != opcodes::enter;
+                             ++parameter)
                         {
-                            ++arity;
+                            if (__Instructions[parameter].op == opcodes::arg)
+                            {
+                                ++arity;
+                            }
                         }
                         __Arity[i] = arity;
                     }

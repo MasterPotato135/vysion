@@ -65,6 +65,10 @@ namespace vysionc
         int start = __Cursor;
         auto var = std::make_unique<nodes::VarDecl>();
         var->id = vysionc::AstIds::VAR_DECL;
+        if(Match_Token(LexerIds::VOLATILE))
+        {
+            var->is_volatile = true;
+        }
         var->type = Node_Cast<nodes::Type>(Transform_Type());
         if(!var->type || !Check_Token(LexerIds::UNKNOWN))
         {

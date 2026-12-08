@@ -64,7 +64,8 @@ namespace vysionc
             bool Emit(const Symbol& symbol, const nodes::FuncDecl& function);
 
         private:
-            bool Emit_Parameters(FunctionState& fn, const nodes::FuncDecl& function);
+            // A method of a class (owner set, not static) receives 'this' as hidden argument 0.
+            bool Emit_Parameters(FunctionState& fn, const nodes::FuncDecl& function, const Symbol& symbol);
 
             Context& __Context;
         };

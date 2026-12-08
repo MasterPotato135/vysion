@@ -232,6 +232,10 @@ namespace vysionc
         auto volatile_decl = std::make_unique<nodes::VolatileDecl>();
         volatile_decl->id = vysionc::AstIds::VOLATILE_DECL;
         volatile_decl->var = Node_Cast<nodes::VarDecl>(Transform_Vardecl());
+        if(volatile_decl->var)
+        {
+            volatile_decl->var->is_volatile = true;
+        }
         if(!volatile_decl->var)
         {
             __Cursor = start;

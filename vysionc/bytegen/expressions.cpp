@@ -1337,6 +1337,47 @@ namespace vysionc
                 return pointer;
             }
 
+            // obj.m(args) and this.m(args): a method of the class of a variable (or of 'this').
+            if (path.size() == 2)
+            {
+                TypeInfo receiver_type;
+                if (LocalVariable* local = __Fn.Locals().Find(path[0]))
+                {
+                    receiver_type = local->type;
+                }
+                else
+                {
+                    const Symbol* variable = nullptr;
+                    if (Find_Global(path[0], &variable) != nullptr && variable != nullptr)
+                    {
+                        receiver_type = ctx.types.From_Symbol(*variable);
+                    }
+                }
+
+                if (receiver_type.klass != nullptr && !receiver_type.is_atomic && receiver_type.pointers == 0 &&
+                    receiver_type.arrays == 0)
+                {
+                    std::vector<Symbol*> members = ctx.resolver.Find_Members(*receiver_type.klass, path[1]);
+                    const Symbol* method = Select_Overload(members, args.size());
+                    if (method == nullptr)
+                    {
+                        __Fn.Ctx().Error("método inexistente ou aridade incompatível: " + Join_Path(path) +
+                                         " (campos e propriedades ainda não são suportados pelo gerador)");
+                        return std::nullopt;
+                    }
+                    if (method->is_static)
+                    {
+                        return __Calls->Call_Function(*method, args, expr);
+                    }
+                    std::optional<Value> receiver = Load_Variable(path[0], expr);
+                    if (!receiver)
+                    {
+                        return std::nullopt;
+                    }
+                    return __Calls->Call_Function(*method, args, expr, &*receiver);
+                }
+            }
+
             std::vector<Symbol*> candidates;
             if (path.size() == 1)
             {
@@ -1360,6 +1401,21 @@ namespace vysionc
             {
                 __Fn.Ctx().Error("função não declarada ou aridade incompatível: " + Join_Path(path));
                 return std::nullopt;
+            }
+            // A bare call to an instance method inside an instance method passes 'this' as receiver.
+            if (target->owner != nullptr && !target->is_static)
+            {
+                if (__Fn.Locals().Find("this") == nullptr)
+                {
+                    __Fn.Ctx().Error("método de instância chamado sem receptor: " + Join_Path(path));
+                    return std::nullopt;
+                }
+                std::optional<Value> self = Load_Variable("this", expr);
+                if (!self)
+                {
+                    return std::nullopt;
+                }
+                return __Calls->Call_Function(*target, args, expr, &*self);
             }
             return __Calls->Call_Function(*target, args, expr);
         }

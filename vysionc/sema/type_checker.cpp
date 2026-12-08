@@ -1,4 +1,5 @@
 #include <sema/type_checker.hpp>
+#include <algorithm>
 #include <set>
 
 namespace vysionc
@@ -107,14 +108,20 @@ namespace vysionc
 
         TypeInfo Arithmetic_Result(const TypeInfo& left, const TypeInfo& right)
         {
+            TypeInfo result;
             // Floating point wins over integers. DOUBLE wins over FLOAT.
             if(left.Is_Floating() || right.Is_Floating())
             {
                 const bool any_double = (left.Is_Floating() && left.base == LexerIds::DOUBLE) ||
                                         (right.Is_Floating() && right.base == LexerIds::DOUBLE);
-                return TypeInfo::Primitive(any_double ? LexerIds::DOUBLE : LexerIds::FLOAT);
+                result = TypeInfo::Primitive(any_double ? LexerIds::DOUBLE : LexerIds::FLOAT);
             }
-            return TypeInfo::Primitive(Common_Integer(Promote(left.base), Promote(right.base)));
+            else
+            {
+                result = TypeInfo::Primitive(Common_Integer(Promote(left.base), Promote(right.base)));
+            }
+            result.unique_alias = left.unique_alias;
+            return result;
         }
     }
 
@@ -180,6 +187,7 @@ namespace vysionc
         TypeInfo type;
         type.base = inner.base;
         type.klass = inner.klass;
+        type.unique_alias = inner.unique_alias;
         type.pointers = inner.pointers;
         type.references = inner.references;
         type.arrays = inner.arrays;
@@ -308,7 +316,7 @@ namespace vysionc
                 return false;
             }
         }
-        return base == other.base && klass == other.klass &&
+        return base == other.base && klass == other.klass && unique_alias == other.unique_alias &&
                pointers == other.pointers && arrays == other.arrays;
     }
 
@@ -317,6 +325,13 @@ namespace vysionc
     }
 
     TypeInfo TypeChecker::From_Type(const nodes::Type& type) const
+    {
+        std::vector<const nodes::TypedefDecl*> aliases;
+        return From_Type(type, aliases);
+    }
+
+    TypeInfo TypeChecker::From_Type(const nodes::Type& type,
+                                    std::vector<const nodes::TypedefDecl*>& aliases) const
     {
         TypeInfo result;
         if(type.name)
@@ -327,15 +342,37 @@ namespace vysionc
                 {
                     return TypeInfo::Unknown();
                 }
-                TypeInfo inner = From_Type(*type.args[0]);
+                TypeInfo inner = From_Type(*type.args[0], aliases);
                 return inner.Is_Integral() ? TypeInfo::Atomic(inner) : TypeInfo::Unknown();
             }
-            const Symbol* klass = __Resolver.Find_Type(type.name->Names, __Resolver.Current());
-            if(!klass)
+            const Symbol* type_symbol = __Resolver.Find_Type(type.name->Names, __Resolver.Current());
+            if(!type_symbol)
             {
                 return TypeInfo::Unknown();
             }
-            result = TypeInfo::Class(klass);
+            if(type_symbol->kind == vysionc::AstIds::TYPEDEF_DECL)
+            {
+                const auto* alias = static_cast<const nodes::TypedefDecl*>(type_symbol->declaration);
+                if(!alias->target)
+                {
+                    return TypeInfo::Unknown();
+                }
+                if(std::find(aliases.begin(), aliases.end(), alias) != aliases.end())
+                {
+                    return TypeInfo::Unknown();
+                }
+                aliases.push_back(alias);
+                result = From_Type(*alias->target, aliases);
+                aliases.pop_back();
+                if(alias->is_unique)
+                {
+                    result.unique_alias = alias;
+                }
+            }
+            else
+            {
+                result = TypeInfo::Class(type_symbol);
+            }
         }
         else if(type.base == LexerIds::PROMISE)
         {
@@ -343,7 +380,7 @@ namespace vysionc
             {
                 return TypeInfo::Unknown();
             }
-            TypeInfo inner = From_Type(*type.args[0]);
+            TypeInfo inner = From_Type(*type.args[0], aliases);
             if(inner.is_unknown)
             {
                 return TypeInfo::Unknown();
@@ -359,7 +396,7 @@ namespace vysionc
                 {
                     return TypeInfo::Unknown();
                 }
-                TypeInfo item = From_Type(*argument);
+                TypeInfo item = From_Type(*argument, aliases);
                 if(item.is_unknown)
                 {
                     return TypeInfo::Unknown();
@@ -410,6 +447,11 @@ namespace vysionc
             return Conversion::Exact;
         }
 
+        if(from.unique_alias || to.unique_alias)
+        {
+            return Conversion::Incompatible;
+        }
+
         if(from.Is_Numeric() && to.Is_Numeric())
         {
             if(to.Is_Integral() && from.Is_Floating())
@@ -449,6 +491,11 @@ namespace vysionc
                 }
                 if(left.Is_Numeric() && right.Is_Numeric())
                 {
+                    if(left.unique_alias != right.unique_alias)
+                    {
+                        valid = false;
+                        return TypeInfo::Unknown();
+                    }
                     return Arithmetic_Result(left, right);
                 }
                 if(left.Is_Pointer() && right.Is_Integral())
@@ -471,6 +518,11 @@ namespace vysionc
                 }
                 if(left.Is_Numeric() && right.Is_Numeric())
                 {
+                    if(left.unique_alias != right.unique_alias)
+                    {
+                        valid = false;
+                        return TypeInfo::Unknown();
+                    }
                     return Arithmetic_Result(left, right);
                 }
                 valid = false;
@@ -506,6 +558,12 @@ namespace vysionc
             case LexerIds::OP_GREATER_EQUAL:
             case LexerIds::OP_LOGICAL_AND:
             case LexerIds::OP_LOGICAL_OR:
+                if(op != LexerIds::OP_LOGICAL_AND && op != LexerIds::OP_LOGICAL_OR &&
+                   (left.unique_alias || right.unique_alias) && left.unique_alias != right.unique_alias)
+                {
+                    valid = false;
+                    return TypeInfo::Unknown();
+                }
                 return TypeInfo::Primitive(LexerIds::BOOLEAN);
 
             default:
@@ -570,6 +628,10 @@ namespace vysionc
 
     std::string TypeChecker::To_String(const TypeInfo& type) const
     {
+        if(type.unique_alias)
+        {
+            return type.unique_alias->alias;
+        }
         if(type.is_unknown)
         {
             return "?";

@@ -140,7 +140,7 @@ namespace vysionc
                 async_context_offset = fn.Frame().Allocate(8, 8);
                 emitter.Emit(opcodes::async_context, {Operand::Word(async_context_offset)});
             }
-            bool ok = Emit_Parameters(fn, function);
+            bool ok = Emit_Parameters(fn, function, symbol);
 
             ExpressionGen expressions(fn);
             CallGen calls(fn, expressions);
@@ -170,8 +170,32 @@ namespace vysionc
             return ok;
         }
 
-        bool FunctionGen::Emit_Parameters(FunctionState& fn, const nodes::FuncDecl& function)
+        bool FunctionGen::Emit_Parameters(FunctionState& fn, const nodes::FuncDecl& function, const Symbol& symbol)
         {
+            // Instance method: argument 0 is the receiver pointer, declared as the local 'this'.
+            const bool has_receiver = symbol.owner != nullptr && !symbol.is_static;
+            const uint32_t shift = has_receiver ? 1 : 0;
+            if (has_receiver)
+            {
+                if (function.is_async)
+                {
+                    __Context.Error("métodos async de instância ainda não suportados: " + function.name);
+                    return false;
+                }
+                TypeLayout self_layout = Pointer_Layout();
+                Reg self_reg = Register_For_Layout(self_layout, Column::Second);
+                if (self_reg == Reg::None)
+                {
+                    __Context.Error("receptor de método de instância sem registrador: " + function.name);
+                    return false;
+                }
+                TypeInfo self_type = TypeInfo::Class(symbol.owner);
+                uint32_t self_offset = fn.Frame().Allocate(self_layout.size, self_layout.align);
+                fn.Locals().Declare("this", self_offset, self_layout, self_type);
+                __Context.emitter.Emit(opcodes::arg, {Operand::Register(self_reg), Operand::Word(0)});
+                __Context.emitter.Emit(opcodes::storelocal, {Operand::Word(self_offset), Operand::Register(self_reg)});
+            }
+
             for (size_t i = 0; i < function.params.size(); ++i)
             {
                 const nodes::item& parameter = *function.params[i];
@@ -202,12 +226,12 @@ namespace vysionc
                 if (function.is_async)
                 {
                     __Context.emitter.Emit(opcodes::async_arg,
-                                           {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i))});
+                                           {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i) + shift)});
                 }
                 else
                 {
                     __Context.emitter.Emit(opcodes::arg,
-                                           {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i))});
+                                           {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i) + shift)});
                 }
                 __Context.emitter.Emit(opcodes::storelocal,
                                        {Operand::Word(offset), Operand::Register(reg)});

@@ -14,6 +14,7 @@ namespace vysionc
     {
         LexerIds base = LexerIds::UNKNOWN;
         const Symbol* klass = nullptr;
+        const nodes::TypedefDecl* unique_alias = nullptr;
         int pointers = 0;
         int references = 0;
         int arrays = 0;
@@ -73,6 +74,9 @@ namespace vysionc
 
     protected:
         const Resolver& __Resolver;
+
+    private:
+        TypeInfo From_Type(const nodes::Type& type, std::vector<const nodes::TypedefDecl*>& aliases) const;
     };
 
     const char* Operator_Name(LexerIds op);

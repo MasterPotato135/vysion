@@ -39,6 +39,7 @@ namespace vysionc
                 __Resolver.Declare_Top_Level(*node);
             }
         }
+        __Resolver.Validate_Typedefs();
 
         // Passagem 2: herança e análise dos corpos.
         __Validator.Link_Inheritance(__Resolver.Classes());

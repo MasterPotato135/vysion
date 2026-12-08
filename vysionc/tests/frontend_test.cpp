@@ -466,6 +466,29 @@ int main(int argc, char** argv)
            Compile("public class Main { enum Platform { WINDOWS, LINUX } const Platform TARGET = Platform.WINDOWS; public static void main(char[][] argv) { if const (TARGET == Platform.WINDOWS) { } } }", "Main.vy"),
            true);
 
+    // ---- Unique typedefs: aliases keep a distinct semantic identity -----------------------------
+    Expect("non-unique typedef remains transparent",
+           Compile("typedef Index = int; public class Main { public static void main() { Index i; int n = i; } }",
+                   "Main.vy"), true);
+    Expect("unique typedef allows same-type arithmetic",
+           Compile("unique typedef Meters = int; public class Main { public static void main() { Meters a; Meters b; Meters c = a + b; } }",
+                   "Main.vy"), true);
+    Expect("unique typedef rejects arithmetic with another alias of the same base type",
+           Compile("unique typedef Meters = int; unique typedef Seconds = int; public class Main { public static void main() { Meters m; Seconds s; m + s; } }",
+                   "Main.vy"), false, "type-mismatch");
+    Expect("unique typedef rejects assignment from another alias",
+           Compile("unique typedef Meters = int; unique typedef Seconds = int; public class Main { public static void main() { Meters m; Seconds s; m = s; } }",
+                   "Main.vy"), false, "type-mismatch");
+    Expect("unique typedef rejects conversion to its underlying type",
+           Compile("unique typedef Meters = int; public class Main { public static void main() { Meters m; int n = m; } }",
+                   "Main.vy"), false, "type-mismatch");
+    Expect("unique typedef rejects comparison with another alias",
+           Compile("unique typedef Meters = int; unique typedef Seconds = int; public class Main { public static void main() { Meters m; Seconds s; boolean b = m == s; } }",
+                   "Main.vy"), false, "type-mismatch");
+    Expect("cyclic typedef is rejected without recursive type resolution",
+           Compile("typedef Loop = Loop; public class Main { public static void main() { Loop value; } }",
+                   "Main.vy"), false, "type-mismatch");
+
     // ---- Unions e interfaces (v2: frontend, validação e frame sem lowering) ----------------------
     const std::string entry = "public class Main { public static void main() { } } ";
     Expect("union no escopo global com dois tipos compila",

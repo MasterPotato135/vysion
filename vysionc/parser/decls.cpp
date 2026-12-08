@@ -31,10 +31,11 @@ namespace vysionc
 {
     bool ParserDecls::VarDecl(const Tokens& T, int cursor, int& endptr)
     {
-        //[TYPE] [ID] [=] [EXPR] [;]
+        //[volatile] [TYPE] [ID] [=] [EXPR] [;]
         //^
         int name_end = -1;
-        if(!ParserStatement::ParseTypedName(*this, T, cursor, name_end))
+        int typed_start = ParserStatement::Is(T, cursor, LexerIds::VOLATILE) ? cursor + 1 : cursor;
+        if(!ParserStatement::ParseTypedName(*this, T, typed_start, name_end))
         {
             return false;
         }

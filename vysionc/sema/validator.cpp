@@ -101,6 +101,8 @@ namespace vysionc
             case vysionc::AstIds::UNION_DECL:
             case vysionc::AstIds::INTERFACE_DECL:
             case vysionc::AstIds::IMPORT_DECL:
+            case vysionc::AstIds::TYPEDEF_DECL:
+            case vysionc::AstIds::UNIQUE_DECL:
                 return true;
 
             case vysionc::AstIds::STATEMENT:
@@ -112,7 +114,7 @@ namespace vysionc
                 std::string what = Describe_Global_Violation(node, element);
                 __Diagnostics.Report(Severity::Error, DiagnosticKind::GLOBAL_SCOPE_VIOLATION, &node, element,
                                      "Não é permitido declarar " + what +
-                                     " no escopo global; apenas classes, enums, unions, interfaces e variáveis globais são aceitas.");
+                                     " no escopo global; apenas classes, enums, unions, interfaces, typedefs e variáveis globais são aceitas.");
                 return false;
             }
         }

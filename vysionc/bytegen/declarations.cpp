@@ -17,7 +17,12 @@ namespace vysionc
             // Globals are declared before classes, as before; other top-level kinds are not emitted here.
             for (const auto& declaration : program.declarations)
             {
-                const auto* variable = dynamic_cast<const nodes::VarDecl*>(declaration.get());
+                // 'volatile T x = e;' at top level is a VolatileDecl wrapping the VarDecl.
+                const nodes::VarDecl* variable = dynamic_cast<const nodes::VarDecl*>(declaration.get());
+                if (const auto* wrapper = dynamic_cast<const nodes::VolatileDecl*>(declaration.get()))
+                {
+                    variable = wrapper->var.get();
+                }
                 if (variable && !Declare_Global(*variable, {}))
                 {
                     ok = false;
@@ -123,12 +128,6 @@ namespace vysionc
 
         bool DeclarationGen::Emit_Member(const nodes::FuncDecl& function, const std::vector<std::string>& scope)
         {
-            if (!function.is_static)
-            {
-                __Context.Error("métodos de instância ainda não suportados: " +
-                                NameMangler::Join(scope, ".") + "." + function.name);
-                return false;
-            }
             const Symbol* symbol = __Context.resolver.Symbol_Of(&function);
             if (symbol == nullptr)
             {

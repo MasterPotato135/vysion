@@ -35,6 +35,7 @@ namespace vysionc
         // Passagem 1: registra classes, variáveis globais e funções de nível superior.
         void Declare_Top_Level(const nodes::node& node);
         void Declare_Namespace(const nodes::NamespaceDecl& decl);
+        bool Validate_Typedefs() const;
         // Escopo onde as declarações de topo entram: o namespace do arquivo/bloco ou o global.
         Scope& Top_Scope();
 
@@ -73,6 +74,7 @@ namespace vysionc
         std::unordered_map<const nodes::node*, Symbol*> __By_Declaration;
         std::vector<Symbol*> __Classes;
         std::vector<Symbol*> __Interfaces;
+        std::vector<Symbol*> __Typedefs;
         Scope* __File_Scope = nullptr;
 
         Symbol* Declare(Scope& scope, std::unique_ptr<Symbol> symbol, const nodes::node& origin);
@@ -80,6 +82,7 @@ namespace vysionc
         Symbol* Declare_Function(const nodes::FuncDecl& function, Scope& scope,
                                  const Symbol* owner, LexerIds access);
         Symbol* Declare_Union(const nodes::UnionDecl& decl, const nodes::node& origin, Scope& parent, LexerIds access);
+        Symbol* Declare_Typedef(const nodes::TypedefDecl& decl, Scope& parent);
         Symbol* Declare_Interface(const nodes::InterfaceDecl& decl, const nodes::node& origin, Scope& parent,
                                   LexerIds access);
         Symbol* Declare_Enum(const nodes::EnumDecl& decl, const nodes::node& origin, Scope& parent,

@@ -45,6 +45,7 @@ Some of its planned language features include:
 - Classes, inheritance, interfaces, and partial classes.
 - Generics and compile-time type inference.
 - References, arrays, tuples, and unions.
+- Unique typedefs that keep same-representation types semantically distinct.
 - Operator overloading and custom type conversions.
 - Compile-time execution and conditional compilation.
 - Asynchronous functions, promises, and synchronization.
