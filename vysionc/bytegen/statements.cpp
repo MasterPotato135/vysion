@@ -228,9 +228,15 @@ namespace vysionc
                 return false;
             }
             TypeInfo type = count->type;
+            if(type.arrays > 0 && type.pointers == 0 && type.references == 0)
+            {
+                TypeInfo element_type = type;
+                --element_type.arrays;
+                return Emit_Array_For(statement, std::move(*count), std::move(element_type));
+            }
             if (!type.Is_Integral() || type.arrays > 0 || type.pointers > 0)
             {
-                __Fn.Ctx().Error("iteração sobre arrays ainda não suportada no for");
+                __Fn.Ctx().Error("for requires an integer count or an array");
                 __Expr.Release(*count);
                 return false;
             }
@@ -295,6 +301,169 @@ namespace vysionc
 
             emitter.Emit(opcodes::jmp, {Operand::Label(head)});
             emitter.Bind(end);
+            __Fn.Locals().Pop();
+            return ok;
+        }
+
+        bool StatementGen::Emit_Array_For(const nodes::ForStatement& statement, Value array, TypeInfo element_type)
+        {
+            Context& ctx = __Fn.Ctx();
+            TypeLayout element_layout = Layout_Of(element_type);
+            if(!element_layout.Is_Scalar() || element_layout.size == 0 || element_layout.size > 8)
+            {
+                ctx.Error("array iteration requires scalar elements up to 8 bytes");
+                __Expr.Release(array);
+                return false;
+            }
+
+            TypeInfo variable_type = element_type;
+            if(statement.var_type)
+            {
+                variable_type = ctx.types.From_Type(*statement.var_type);
+                if(variable_type.is_unknown || variable_type.arrays != 0 || variable_type.pointers != 0 ||
+                   variable_type.references != 0)
+                {
+                    ctx.Error("for variable type must be a scalar element type");
+                    __Expr.Release(array);
+                    return false;
+                }
+            }
+            TypeLayout variable_layout = Layout_Of(variable_type);
+
+            Emitter& emitter = __Fn.Emit();
+            const uint32_t array_slot = __Fn.Frame().Allocate(8, 8);
+            const uint32_t length_slot = __Fn.Frame().Allocate(8, 8);
+            const uint32_t index_slot = __Fn.Frame().Allocate(8, 8);
+
+            emitter.Emit(opcodes::managed_retain, {Operand::Register(array.reg)});
+            emitter.Emit(opcodes::storelocal, {Operand::Word(array_slot), Operand::Register(array.reg)});
+            std::optional<Value> length = __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                               Primitive_Layout(LexerIds::ULONG));
+            if(!length)
+            {
+                __Expr.Release(array);
+                return false;
+            }
+            emitter.Emit(opcodes::getfield, {Operand::Register(length->reg), Operand::Register(array.reg),
+                                             Operand::Word(static_cast<uint32_t>(-8))});
+            emitter.Emit(opcodes::storelocal, {Operand::Word(length_slot), Operand::Register(length->reg)});
+            __Expr.Release(*length);
+            __Expr.Release(array);
+
+            std::optional<Value> zero = __Expr.Immediate(0, TypeInfo::Primitive(LexerIds::ULONG));
+            if(!zero)
+            {
+                return false;
+            }
+            emitter.Emit(opcodes::storelocal, {Operand::Word(index_slot), Operand::Register(zero->reg)});
+            __Expr.Release(*zero);
+
+            __Fn.Locals().Push();
+            uint32_t value_slot = 0;
+            if(!statement.var_name.empty())
+            {
+                value_slot = __Fn.Frame().Allocate(variable_layout.size, variable_layout.align);
+                __Fn.Locals().Declare(statement.var_name, value_slot, variable_layout, variable_type);
+            }
+            const size_t loop_scope_depth = __Fn.Locals().Depth();
+
+            LabelId head = ctx.labels.Create("for.array.head");
+            LabelId next = ctx.labels.Create("for.array.next");
+            LabelId end = ctx.labels.Create("for.array.end");
+            emitter.Bind(head);
+
+            std::optional<Value> current_index = __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                                      Primitive_Layout(LexerIds::ULONG));
+            std::optional<Value> length_value = __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                                     Primitive_Layout(LexerIds::ULONG));
+            if(!current_index || !length_value)
+            {
+                if(current_index) __Expr.Release(*current_index);
+                if(length_value) __Expr.Release(*length_value);
+                __Fn.Locals().Pop();
+                return false;
+            }
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(current_index->reg), Operand::Word(index_slot)});
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(length_value->reg), Operand::Word(length_slot)});
+            emitter.Emit(opcodes::cmplt, {Operand::Register(current_index->reg),
+                                         Operand::Register(length_value->reg)});
+            emitter.Emit(opcodes::test, {Operand::Register(current_index->reg)});
+            emitter.Emit(opcodes::jz, {Operand::Label(end)});
+            __Expr.Release(*current_index);
+            __Expr.Release(*length_value);
+
+            if(!statement.var_name.empty())
+            {
+                TypeInfo pointer_type = TypeInfo::Primitive(LexerIds::VOID);
+                pointer_type.pointers = 1;
+                std::optional<Value> base = __Expr.Acquire_Value(pointer_type, Pointer_Layout());
+                std::optional<Value> offset = __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                                   Primitive_Layout(LexerIds::ULONG));
+                Reg loaded_reg = Register_For_Size(Column::Main, element_layout.size, element_layout.is_signed);
+                if(!base || !offset || loaded_reg == Reg::None)
+                {
+                    if(base) __Expr.Release(*base);
+                    if(offset) __Expr.Release(*offset);
+                    __Fn.Locals().Pop();
+                    return false;
+                }
+                emitter.Emit(opcodes::loadlocal, {Operand::Register(base->reg), Operand::Word(array_slot)});
+                emitter.Emit(opcodes::loadlocal, {Operand::Register(offset->reg), Operand::Word(index_slot)});
+                for(uint32_t scale = 1; scale < element_layout.size; scale *= 2)
+                {
+                    emitter.Emit(opcodes::addx,
+                                 {Operand::Register(offset->reg), Operand::Register(offset->reg)});
+                }
+                emitter.Emit(opcodes::arrget, {Operand::Register(loaded_reg), Operand::Register(base->reg),
+                                               Operand::Register(offset->reg)});
+                __Expr.Release(*base);
+                __Expr.Release(*offset);
+
+                Value loaded;
+                loaded.reg = loaded_reg;
+                loaded.type = element_type;
+                loaded.layout = element_layout;
+                std::optional<Value> converted = __Expr.Convert(std::move(loaded), variable_layout);
+                if(!converted)
+                {
+                    __Fn.Locals().Pop();
+                    return false;
+                }
+                converted->type = variable_type;
+                emitter.Emit(opcodes::storelocal, {Operand::Word(value_slot), Operand::Register(converted->reg)});
+                __Expr.Release(*converted);
+            }
+
+            __Fn.Loops().push_back(LoopLabels{next, end, loop_scope_depth});
+            bool ok = statement.body ? Emit_Block(*statement.body) : true;
+            __Fn.Loops().pop_back();
+
+            emitter.Bind(next);
+            std::optional<Value> step = __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                             Primitive_Layout(LexerIds::ULONG));
+            if(!step)
+            {
+                __Fn.Locals().Pop();
+                return false;
+            }
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(step->reg), Operand::Word(index_slot)});
+            emitter.Emit(opcodes::inc, {Operand::Register(step->reg)});
+            emitter.Emit(opcodes::storelocal, {Operand::Word(index_slot), Operand::Register(step->reg)});
+            __Expr.Release(*step);
+            emitter.Emit(opcodes::jmp, {Operand::Label(head)});
+            emitter.Bind(end);
+
+            TypeInfo pointer_type = TypeInfo::Primitive(LexerIds::VOID);
+            pointer_type.pointers = 1;
+            std::optional<Value> array_handle = __Expr.Acquire_Value(pointer_type, Pointer_Layout());
+            if(!array_handle)
+            {
+                __Fn.Locals().Pop();
+                return false;
+            }
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(array_handle->reg), Operand::Word(array_slot)});
+            emitter.Emit(opcodes::managed_release, {Operand::Register(array_handle->reg)});
+            __Expr.Release(*array_handle);
             __Fn.Locals().Pop();
             return ok;
         }

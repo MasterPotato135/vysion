@@ -25,6 +25,7 @@ namespace vysionc
             bool Emit_Match(const nodes::MatchStatement& statement);
             bool Emit_While(const nodes::WhileStatement& statement);
             bool Emit_For(const nodes::ForStatement& statement);
+            bool Emit_Array_For(const nodes::ForStatement& statement, Value array, TypeInfo element_type);
             bool Emit_Yield_When(const nodes::YieldWhenStatement& statement);
             bool Emit_Yield(const nodes::YieldStatement& statement);
             bool Emit_Return(const nodes::ReturnStatement& statement);

@@ -69,6 +69,66 @@ namespace vysionc
                 default: return LexerIds::UNKNOWN;
             }
         }
+
+        std::unique_ptr<nodes::Type> Clone_Type(const nodes::Type& source)
+        {
+            auto type = std::make_unique<nodes::Type>();
+            type->id = source.id;
+            type->is_const = source.is_const;
+            type->is_root = source.is_root;
+            type->base = source.base;
+            type->pointers = source.pointers;
+            type->references = source.references;
+            type->arrays = source.arrays;
+            if(source.name)
+            {
+                type->name = std::make_unique<nodes::namespace_access>();
+                type->name->id = source.name->id;
+                type->name->Names = source.name->Names;
+            }
+            for(const auto& argument : source.args)
+            {
+                type->args.push_back(argument ? Clone_Type(*argument) : nullptr);
+            }
+            return type;
+        }
+
+        std::unique_ptr<nodes::Type> Type_From_Info(const TypeInfo& info)
+        {
+            auto type = std::make_unique<nodes::Type>();
+            type->id = vysionc::AstIds::TYPE;
+            type->base = info.base;
+            type->is_const = info.is_const;
+            type->pointers = info.pointers;
+            type->references = info.references;
+            type->arrays = info.arrays;
+
+            if(info.klass != nullptr || info.unique_alias != nullptr || info.is_atomic)
+            {
+                type->base = LexerIds::UNKNOWN;
+                type->name = std::make_unique<nodes::namespace_access>();
+                type->name->id = vysionc::AstIds::NAMESPACE_ACCESS;
+                if(info.klass != nullptr)
+                {
+                    std::vector<std::string> path;
+                    for(const Symbol* current = info.klass; current != nullptr; current = current->owner)
+                    {
+                        path.push_back(current->name);
+                    }
+                    type->name->Names.assign(path.rbegin(), path.rend());
+                }
+                else if(info.unique_alias != nullptr)
+                {
+                    type->name->Names.push_back(info.unique_alias->alias);
+                }
+                else if(info.is_atomic && info.atomic_value)
+                {
+                    type->name->Names.push_back("atomic");
+                    type->args.push_back(Type_From_Info(*info.atomic_value));
+                }
+            }
+            return type;
+        }
     }
 
     Checker::Checker(Resolver& resolver, Validator& validator, Diagnostics& diagnostics)
@@ -832,7 +892,32 @@ namespace vysionc
             {
                 const auto& loop = static_cast<const nodes::ForStatement&>(statement);
                 Analyze_Expression(loop.iterated.get());
-                Analyze_Expression(loop.iterable.get());
+                Expr_Result iterable = Analyze_Expression(loop.iterable.get());
+                if(iterable.type.arrays > 0 && iterable.type.pointers == 0 && iterable.type.references == 0)
+                {
+                    TypeInfo element_type = iterable.type;
+                    --element_type.arrays;
+                    if(loop.var_type)
+                    {
+                        TypeInfo declared_type = __Types.From_Type(*loop.var_type);
+                        Check_Assignable(element_type, declared_type, *loop.var_type, loop.var_name);
+                    }
+                    else if(!loop.var_name.empty())
+                    {
+                        bool inferred = false;
+                        if(iterable.symbols.size() == 1 && iterable.symbols[0]->type &&
+                           iterable.symbols[0]->type->arrays > 0)
+                        {
+                            loop.var_type = Clone_Type(*iterable.symbols[0]->type);
+                            --loop.var_type->arrays;
+                            inferred = true;
+                        }
+                        if(!inferred)
+                        {
+                            loop.var_type = Type_From_Info(element_type);
+                        }
+                    }
+                }
 
                 __Resolver.Enter(__Resolver.Create_Scope(ScopeKind::Block, __Resolver.Current()));
                 if(loop.var_type)

@@ -366,7 +366,7 @@ namespace vysionc
 
             std::unique_ptr<Expr> iterated;
             std::unique_ptr<Expr> iterable;
-            std::unique_ptr<Type> var_type;
+            mutable std::unique_ptr<Type> var_type;
             std::string var_name = "";
             std::unique_ptr<Block> body;
         };
