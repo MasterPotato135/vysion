@@ -66,7 +66,7 @@ namespace vysionc
 {
     bool ParserDecls::Type(const Tokens& T, int cursor, int& endptr)
     {
-        //const TYPE | root TYPE | BASE [*] [&] [[]]...
+        //const TYPE | root TYPE | NAME [*] [&] [[]]...
         //^
         if(ParserStatement::Is(T, cursor, LexerIds::CONST))
         {

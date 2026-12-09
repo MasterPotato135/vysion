@@ -102,7 +102,8 @@ bool Is_Managed_Char_Array(const TypeInfo& type)
 
         Reg Register_For_Layout(const TypeLayout& layout, Column column)
         {
-            if (!layout.Is_Scalar() || layout.klass == ValueClass::Float)
+            // Floats live in integer registers as their IEEE bit pattern (see reinterpret).
+            if (!layout.Is_Scalar())
             {
                 return Reg::None;
             }

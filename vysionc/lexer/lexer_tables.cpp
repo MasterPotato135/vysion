@@ -121,7 +121,6 @@ namespace vysionc
         // Object-oriented features
         {"new", LexerIds::NEW, Format::KEYWORD},
         {"this", LexerIds::THIS, Format::KEYWORD},
-        {"base", LexerIds::BASE, Format::KEYWORD},
         {"typeid", LexerIds::TYPEID, Format::KEYWORD},
 
         // Control flow
@@ -144,6 +143,7 @@ namespace vysionc
         {"nullptr_t", LexerIds::NULLPTR_T, Format::KEYWORD},
         {"root_cast", LexerIds::ROOT_CAST, Format::KEYWORD},
         {"loss_cast", LexerIds::LOSS_CAST, Format::KEYWORD},
+        {"reinterpret", LexerIds::REINTERPRET, Format::KEYWORD},
         {"cast", LexerIds::CAST, Format::KEYWORD},
         {"unionid", LexerIds::UNIONID, Format::KEYWORD},
 

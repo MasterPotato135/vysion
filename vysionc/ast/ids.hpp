@@ -116,6 +116,7 @@ namespace vysionc
         CAST_EXPR,
         TYPEID_EXPR,
         UNIONID_EXPR,
+        PULL_EXPR,
         SIZEOF_EXPR,
         PROMISE_EXPR,
         AWAIT_EXPR,

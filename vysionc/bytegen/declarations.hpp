@@ -21,6 +21,8 @@ namespace vysionc
 
         private:
             bool Declare_Global(const nodes::VarDecl& variable, const std::vector<std::string>& scope);
+            bool Declare_Static_Fields(const nodes::ClassDecl& cls, std::vector<std::string> scope);
+            bool Declare_Static_Field(const nodes::FieldDecl& field, const std::vector<std::string>& scope);
             bool Emit_Class(const nodes::ClassDecl& cls, std::vector<std::string> scope);
             bool Emit_Member(const nodes::FuncDecl& function, const std::vector<std::string>& scope);
             bool Emit_Function(const Symbol& function, const nodes::FuncDecl& declaration);

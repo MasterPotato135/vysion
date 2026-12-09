@@ -502,6 +502,7 @@ namespace vysionc
            ParserDecls::FriendDecl(T, pos, member_end) ||
            ParserDecls::DestructorDecl(T, pos, member_end) ||
            ParserDecls::ConstructorDecl(T, pos, member_end) ||
+           ParserDecls::OperatorDecl(T, pos, member_end) ||
            ParserDecls::FuncDecl(T, pos, member_end) ||
            ParserDecls::PropertyDecl(T, pos, member_end) ||
            ParserDecls::FieldDecl(T, pos, member_end))

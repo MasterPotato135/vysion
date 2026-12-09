@@ -706,6 +706,18 @@ namespace vysionc
         return text;
     }
 
+    std::string Operator_Method_Name(LexerIds op)
+    {
+        switch(op)
+        {
+            case LexerIds::OP_ADD_ASSIGN: return "operator+=";
+            case LexerIds::OP_SUB_ASSIGN: return "operator-=";
+            case LexerIds::OP_MUL_ASSIGN: return "operator*=";
+            case LexerIds::OP_DIV_ASSIGN: return "operator/=";
+            default:                      return std::string("operator") + Operator_Name(op);
+        }
+    }
+
     const char* Operator_Name(LexerIds op)
     {
         switch(op)

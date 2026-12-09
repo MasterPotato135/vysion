@@ -27,6 +27,9 @@ namespace vysionc
             const GenDiagnostics& Diagnostics() const;
             const std::vector<uint8_t>& Binary() const;
 
+            // Float policy cost: domain transfers and IEEE operations emitted by the last Generate.
+            Context::FloatStats Float_Stats() const;
+
         private:
             Context __Context;
             std::vector<uint8_t> __Binary;

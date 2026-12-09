@@ -528,6 +528,12 @@ namespace vysionc
             return nullptr;
         }
 
+        // name.pull<T>() is only valid right after a plain identifier.
+        if(ParserExpressions::IsMemberAccess(__tokens, __Cursor) && ParserStatement::Is(__tokens, __Cursor + 1, LexerIds::PULL))
+        {
+            return Transform_PullExpr(std::move(primary));
+        }
+
         auto postfix = std::make_unique<nodes::PostfixExpr>();
         postfix->id = vysionc::AstIds::POSTFIX_EXPR;
         postfix->primary = Node_Cast<nodes::Expr>(std::move(primary));
@@ -633,7 +639,7 @@ namespace vysionc
         {
             primary->value = Transform_NewExpr();
         }
-        if(!primary->value && (Check_Token(LexerIds::THIS) || Check_Token(LexerIds::BASE)))
+        if(!primary->value && Check_Token(LexerIds::THIS))
         {
             auto self = std::make_unique<nodes::ValueExpr>();
             self->id = vysionc::AstIds::VALUE_EXPR;
@@ -957,4 +963,52 @@ namespace vysionc
     nodes::UnaryExpr::~UnaryExpr() {}
     nodes::tuple::tuple() {}
     nodes::tuple::~tuple() {}
+}
+
+namespace vysionc
+{
+    // name.pull<T>()
+    std::unique_ptr<nodes::node> Ast_func::Transform_PullExpr(std::unique_ptr<nodes::node> primary)
+    {
+        int start = __Cursor;
+        // The receiver must be a bare identifier: a PrimaryExpr holding a plain ValueExpr (not a literal).
+        auto* holder = dynamic_cast<nodes::PrimaryExpr*>(primary.get());
+        if(!holder || !holder->value || typeid(*holder->value) != typeid(nodes::ValueExpr))
+        {
+            return nullptr;
+        }
+        std::string target = static_cast<nodes::ValueExpr&>(*holder->value).value;
+
+        if(!Match_Token(LexerIds::OP_MEMBER_ACCESS) && !Match_Token(LexerIds::DOT))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        if(!Match_Token(LexerIds::PULL))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+
+        std::vector<std::unique_ptr<nodes::Type>> type_args;
+        if(!Read_Type_Args(type_args) || type_args.size() != 1 || !type_args.front())
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        if(!Match_Token(LexerIds::LEFT_PAREN) || !Match_Token(LexerIds::RIGHT_PAREN))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+
+        auto pull = std::make_unique<nodes::PullExpr>();
+        pull->id = vysionc::AstIds::PULL_EXPR;
+        pull->target = target;
+        pull->type = std::move(type_args.front());
+        return pull;
+    }
+
+    nodes::PullExpr::PullExpr() {}
+    nodes::PullExpr::~PullExpr() {}
 }

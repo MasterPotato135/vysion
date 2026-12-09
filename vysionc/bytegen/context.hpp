@@ -40,6 +40,14 @@ namespace vysionc
             uint32_t Type_Id(const TypeInfo& type);
             std::map<std::string, uint32_t> type_ids;
 
+            // Cost of the hybrid float policy: domain transfers and IEEE operations emitted.
+            struct FloatStats
+            {
+                uint32_t transfers = 0;
+                uint32_t operations = 0;
+            };
+            FloatStats float_stats;
+
             // Label of a function, created on first reference (supports forward calls).
             LabelId Function_Label(const Symbol& function);
 

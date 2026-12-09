@@ -82,7 +82,7 @@ namespace vysionc
         //cast<TYPE>(EXPR) | root_cast<TYPE>(EXPR) | loss_cast<TYPE>(EXPR)
         //^
         if(!ParserStatement::Is(T, cursor, LexerIds::CAST) && !ParserStatement::Is(T, cursor, LexerIds::ROOT_CAST) &&
-           !ParserStatement::Is(T, cursor, LexerIds::LOSS_CAST))
+           !ParserStatement::Is(T, cursor, LexerIds::LOSS_CAST) && !ParserStatement::Is(T, cursor, LexerIds::REINTERPRET))
         {
             return false;
         }
@@ -246,15 +246,29 @@ namespace vysionc
 
     bool ParserDecls::OperatorDecl(const Tokens& T, int cursor, int& endptr)
     {
-        //overload OP (ARGS) { BLOCK }
+        //[TYPE] overload OP (ARGS) { BLOCK }
         //^
-        if(!ParserStatement::Is(T, cursor, LexerIds::OVERLOAD))
+        int pos = cursor;
+        if(ParserStatement::Is(T, pos, LexerIds::STATIC))
+        {
+            pos++;
+        }
+        int type_end = -1;
+        if(!ParserStatement::Is(T, pos, LexerIds::OVERLOAD))
+        {
+            if(!ParserDecls::ValidTypeFront(T, pos, type_end))
+            {
+                return false;
+            }
+            pos = type_end + 1;
+        }
+        if(!ParserStatement::Is(T, pos, LexerIds::OVERLOAD))
         {
             return false;
         }
 
         int op_end = -1;
-        if(!ParserDecls::OperatorOverload(T, cursor + 1, op_end))
+        if(!ParserDecls::OperatorOverload(T, pos + 1, op_end))
         {
             return false;
         }

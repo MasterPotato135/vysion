@@ -28,6 +28,15 @@ namespace vysionc
                     ok = false;
                 }
             }
+            // Static fields are storage, like globals, so they are declared before any routine is emitted.
+            for (const auto& declaration : program.declarations)
+            {
+                const auto* cls = dynamic_cast<const nodes::ClassDecl*>(declaration.get());
+                if (cls && !Declare_Static_Fields(*cls, {}))
+                {
+                    ok = false;
+                }
+            }
             for (const auto& declaration : program.declarations)
             {
                 const auto* cls = dynamic_cast<const nodes::ClassDecl*>(declaration.get());
@@ -89,6 +98,103 @@ namespace vysionc
             return true;
         }
 
+        // Declares the storage of every static field of 'cls' and of the classes nested in it.
+        bool DeclarationGen::Declare_Static_Fields(const nodes::ClassDecl& cls, std::vector<std::string> scope)
+        {
+            scope.push_back(cls.name);
+            bool ok = true;
+            if (!cls.body)
+            {
+                return ok;
+            }
+
+            for (const auto& member : cls.body->members)
+            {
+                const auto* class_member = dynamic_cast<const nodes::ClassMember*>(member.get());
+                if (class_member == nullptr || !class_member->member)
+                {
+                    continue;
+                }
+
+                if (const auto* field = dynamic_cast<const nodes::FieldDecl*>(class_member->member.get()))
+                {
+                    if (field->is_static && !Declare_Static_Field(*field, scope))
+                    {
+                        ok = false;
+                    }
+                }
+                else if (const auto* nested = dynamic_cast<const nodes::ClassDecl*>(class_member->member.get()))
+                {
+                    if (!Declare_Static_Fields(*nested, scope))
+                    {
+                        ok = false;
+                    }
+                }
+                else if (const auto* static_class = dynamic_cast<const nodes::StaticClassDecl*>(class_member->member.get()))
+                {
+                    if (static_class->cls && !Declare_Static_Fields(*static_class->cls, scope))
+                    {
+                        ok = false;
+                    }
+                }
+            }
+            return ok;
+        }
+
+        // A static field is one global slot in .data, shared by every instance and named by its class path.
+        bool DeclarationGen::Declare_Static_Field(const nodes::FieldDecl& field, const std::vector<std::string>& scope)
+        {
+            Context& ctx = __Context;
+            const Symbol* symbol = ctx.resolver.Symbol_Of(&field);
+            if (symbol == nullptr)
+            {
+                ctx.Error("campo estático sem símbolo: " + field.name);
+                return false;
+            }
+
+            TypeInfo type = field.type ? ctx.types.From_Type(*field.type) : ctx.types.From_Symbol(*symbol);
+            // Objects and promises need reference counting on every store; that is not generated for statics yet.
+            if (type.is_promise || Is_Managed_Instance(type) || type.is_atomic)
+            {
+                ctx.Error("tipo de campo estático ainda não suportado: " + field.name);
+                return false;
+            }
+            TypeLayout layout = Layout_Of(type);
+            if (layout.size == 0 || Register_For_Layout(layout, Column::Second) == Reg::None)
+            {
+                ctx.Error("tipo de campo estático ainda não suportado: " + field.name);
+                return false;
+            }
+
+            // Same rule as globals: a constant initial value, or zero when there is no initializer.
+            std::vector<uint8_t> bytes(layout.size, 0);
+            if (field.init)
+            {
+                int64_t value = 0;
+                if (!Constant_Integer(*field.init, value))
+                {
+                    ctx.Error("inicialização de campo estático deve ser constante: " + field.name);
+                    return false;
+                }
+                for (uint32_t i = 0; i < layout.size && i < 8; ++i)
+                {
+                    bytes[i] = static_cast<uint8_t>((static_cast<uint64_t>(value) >> (8 * i)) & 0xFF);
+                }
+            }
+
+            const std::string mangled = ctx.mangler.Variable(scope, field.name);
+            Section& data = ctx.image.Get(SectionKind::Data);
+            data.Align(layout.align);
+            uint32_t offset = data.Append_Element(bytes, mangled);
+
+            SymbolInfo& info = ctx.symbols.Get_Or_Create(symbol);
+            info.kind = SymbolKind::Global;
+            info.data_offset = offset;
+            info.layout = layout;
+            info.mangled = mangled;
+            return true;
+        }
+
         // Members come from cls.body->members, the same path the sema Resolver uses.
         bool DeclarationGen::Emit_Class(const nodes::ClassDecl& cls, std::vector<std::string> scope)
         {
@@ -103,14 +209,12 @@ namespace vysionc
             const Symbol* klass = __Context.resolver.Symbol_Of(&cls);
             if (klass != nullptr && klass->body && !klass->is_static_class)
             {
-                bool declared = false;
                 for (Symbol* constructor : klass->body->Find_Local("<constructor>"))
                 {
                     if (constructor == nullptr || constructor->declaration == nullptr)
                     {
                         continue;
                     }
-                    declared = true;
                     const auto& declaration = *static_cast<const nodes::ConstructorDecl*>(constructor->declaration);
                     FunctionGen generator(__Context);
                     if (!generator.Emit_Constructor(*constructor, *klass, declaration))
@@ -118,13 +222,12 @@ namespace vysionc
                         ok = false;
                     }
                 }
-                if (!declared)
+                // The field-initializer routine is emitted for every class, declared constructor or not:
+                // a derived class calls it to run the inherited initializers.
+                FunctionGen generator(__Context);
+                if (!generator.Emit_Implicit_Constructor(*klass))
                 {
-                    FunctionGen generator(__Context);
-                    if (!generator.Emit_Implicit_Constructor(*klass))
-                    {
-                        ok = false;
-                    }
+                    ok = false;
                 }
             }
 

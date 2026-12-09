@@ -116,6 +116,7 @@ namespace vysionc
         std::unique_ptr<nodes::node> Transform_BinaryExpr();
         std::unique_ptr<nodes::node> Transform_UnaryExpr();
         std::unique_ptr<nodes::node> Transform_PostfixExpr();
+        std::unique_ptr<nodes::node> Transform_PullExpr(std::unique_ptr<nodes::node> primary);
         std::unique_ptr<nodes::node> Transform_PrimaryExpr();
         std::unique_ptr<nodes::node> Transform_CallExpr();
         std::unique_ptr<nodes::node> Transform_MemberExpr();

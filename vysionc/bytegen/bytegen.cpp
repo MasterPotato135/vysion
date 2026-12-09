@@ -37,5 +37,10 @@ namespace vysionc
         {
             return __Binary;
         }
+
+        Context::FloatStats ByteGen::Float_Stats() const
+        {
+            return __Context.float_stats;
+        }
     }
 }

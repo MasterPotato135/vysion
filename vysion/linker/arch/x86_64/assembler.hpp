@@ -57,6 +57,14 @@ namespace vysionc
                 void Jump(uint32_t label, uint32_t owner, bool near);
                 void Jump_If(Condition condition, uint32_t label, uint32_t owner, bool near);
 
+                // Bit moves between a general-purpose register and xmm (size 4: movd, size 8: movq).
+                void Sse_Move_To(uint8_t xmm, Gpr src, uint32_t size);
+                void Sse_Move_From(Gpr dst, uint8_t xmm, uint32_t size);
+                // Scalar arithmetic xmm_dst op= xmm_src. prefix: bytes::kSseDoublePrefix or kSseSinglePrefix.
+                void Sse_Arith(uint16_t opcode, uint8_t prefix, uint8_t dst, uint8_t src);
+                // Unordered scalar compare of xmm_a with xmm_b. prefix: kOperandSizePrefix for double, 0 for float.
+                void Sse_Compare(uint8_t prefix, uint8_t a, uint8_t b);
+
                 void Cqo();
                 void Leave();
                 void Ret();
@@ -69,6 +77,8 @@ namespace vysionc
                 void Prefix(uint32_t size, uint8_t reg, uint8_t rm, bool byte_regs);
                 void Op_Modrm(Encoding encoding, uint32_t size, uint8_t reg, uint8_t rm, bool byte_regs);
                 void Patch(uint32_t position, uint64_t value, uint32_t size);
+                // Mandatory prefix, then REX (only when needed), then the opcode and a register-direct ModRM.
+                void Sse_Rr(uint8_t prefix, bool rex_w, uint16_t opcode, uint8_t reg, uint8_t rm);
 
                 std::vector<uint8_t> __Bytes;
                 std::vector<uint32_t> __Labels;

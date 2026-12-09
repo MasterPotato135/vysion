@@ -842,6 +842,17 @@ enum class opcodes : uint16_t
     opcode_count,
 };
 
+// Comparison performed by fcmp. The code is passed as the fourth operand.
+enum class FloatCompare : uint8_t
+{
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual
+};
+
 constexpr uint16_t kOpcodeCount = static_cast<uint16_t>(opcodes::opcode_count);
 
 #endif

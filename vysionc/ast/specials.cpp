@@ -8,7 +8,8 @@ namespace vysionc
     std::unique_ptr<nodes::node> Ast_func::Transform_CastExpr()
     {
         int start = __Cursor;
-        if(!Check_Token(LexerIds::CAST) && !Check_Token(LexerIds::ROOT_CAST) && !Check_Token(LexerIds::LOSS_CAST))
+        if(!Check_Token(LexerIds::CAST) && !Check_Token(LexerIds::ROOT_CAST) && !Check_Token(LexerIds::LOSS_CAST) &&
+           !Check_Token(LexerIds::REINTERPRET))
         {
             return nullptr;
         }

@@ -129,6 +129,12 @@ namespace vysionc
                         case opcodes::ldr:
                         case opcodes::getfield:
                         case opcodes::setfield:
+                        case opcodes::reinterpret:
+                        case opcodes::fadd:
+                        case opcodes::fsub:
+                        case opcodes::fmul:
+                        case opcodes::fdiv:
+                        case opcodes::fcmp:
                         case opcodes::wr:
                         case opcodes::push:
                         case opcodes::pop:
@@ -615,6 +621,34 @@ namespace vysionc
 
                     case opcodes::ldr:
                         __As.Op_Base(encoding::kMovLoad, 8, Native(ops[0].reg), Native(ops[1].reg));
+                        return true;
+
+                    // Bitcast: the bits are kept as they are, so the copy is the whole conversion.
+                    // A transfer inside one register (the IEEE domain marker) changes no bit and emits nothing.
+                    case opcodes::reinterpret:
+                        if (ops[0].reg != ops[1].reg)
+                        {
+                            Mov(Native(ops[0].reg), Native(ops[1].reg));
+                        }
+                        return true;
+
+                    // Scalar float arithmetic on values held in general-purpose registers:
+                    // movq xmm0, a; movq xmm1, b; op xmm0, xmm1; movq a, xmm0.
+                    case opcodes::fadd:
+                        Emit_Float_Arith(ops[0].reg, ops[1].reg, sse::kAdd);
+                        return true;
+                    case opcodes::fsub:
+                        Emit_Float_Arith(ops[0].reg, ops[1].reg, sse::kSub);
+                        return true;
+                    case opcodes::fmul:
+                        Emit_Float_Arith(ops[0].reg, ops[1].reg, sse::kMul);
+                        return true;
+                    case opcodes::fdiv:
+                        Emit_Float_Arith(ops[0].reg, ops[1].reg, sse::kDiv);
+                        return true;
+                    case opcodes::fcmp:
+                        Emit_Float_Compare(ops[0].reg, ops[1].reg, ops[2].reg,
+                                           static_cast<FloatCompare>(ops[3].value));
                         return true;
 
                     // Object fields are 8-byte slots at a constant offset from the block's data pointer.
@@ -2198,6 +2232,67 @@ namespace vysionc
                 {
                     __As.Op_Reg(encoding::kMovRegReg, 8, src, dst, false);
                 }
+            }
+        }
+    }
+}
+
+namespace vysionc
+{
+    namespace linker
+    {
+        namespace x64
+        {
+            // dst = dst op src for scalar double (8 bytes, F2) or float (4 bytes, F3).
+            // Both operands are staged in xmm0/xmm1, which are volatile in Win64 and not used by the allocator.
+            // dst = (a <cond> b) as 0 or 1. Less-than and less-or-equal swap the operands so that only the
+            // 'above' conditions are needed. ucomis sets ZF, PF and CF to 1 for unordered (NaN) operands,
+            // so every ordered comparison is false for NaN, and != is true for NaN.
+            void Lowering::Emit_Float_Compare(bytegen::Reg dst, bytegen::Reg a, bytegen::Reg b, FloatCompare cond)
+            {
+                uint32_t size = bytegen::Bytes_Of(a);
+                uint8_t prefix = size == 8 ? bytes::kOperandSizePrefix : 0;
+                const bool swap = cond == FloatCompare::Less || cond == FloatCompare::LessEqual;
+                __As.Sse_Move_To(0, Native(swap ? b : a), size);
+                __As.Sse_Move_To(1, Native(swap ? a : b), size);
+                __As.Sse_Compare(prefix, 0, 1);
+
+                // mov does not touch the flags, so the zeroing happens between ucomis and setcc.
+                __As.Mov_Imm(Gpr::R10, 8, 0);
+                __As.Mov_Imm(Gpr::R11, 8, 0);
+                switch (cond)
+                {
+                    case FloatCompare::Less:
+                    case FloatCompare::Greater:
+                        __As.Setcc(Condition::Above, Gpr::R10);
+                        break;
+                    case FloatCompare::LessEqual:
+                    case FloatCompare::GreaterEqual:
+                        __As.Setcc(Condition::AboveEqual, Gpr::R10);
+                        break;
+                    case FloatCompare::Equal:
+                        // Equal means ZF = 1 and PF = 0; the parity flag excludes NaN.
+                        __As.Setcc(Condition::Equal, Gpr::R10);
+                        __As.Setcc(Condition::NoParity, Gpr::R11);
+                        __As.Op_Reg(encoding::kAnd, 8, Gpr::R11, Gpr::R10, false);
+                        break;
+                    case FloatCompare::NotEqual:
+                        __As.Setcc(Condition::NotEqual, Gpr::R10);
+                        __As.Setcc(Condition::Parity, Gpr::R11);
+                        __As.Op_Reg(encoding::kOr, 8, Gpr::R11, Gpr::R10, false);
+                        break;
+                }
+                Mov(Native(dst), Gpr::R10);
+            }
+
+            void Lowering::Emit_Float_Arith(bytegen::Reg dst, bytegen::Reg src, uint16_t opcode)
+            {
+                uint32_t size = bytegen::Bytes_Of(dst);
+                uint8_t prefix = size == 8 ? bytes::kSseDoublePrefix : bytes::kSseSinglePrefix;
+                __As.Sse_Move_To(0, Native(dst), size);
+                __As.Sse_Move_To(1, Native(src), size);
+                __As.Sse_Arith(opcode, prefix, 0, 1);
+                __As.Sse_Move_From(Native(dst), 0, size);
             }
         }
     }

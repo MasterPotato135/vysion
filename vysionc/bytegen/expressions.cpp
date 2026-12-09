@@ -1,3 +1,5 @@
+#include <cstring>
+#include <set>
 #include <bytegen/calls.hpp>
 #include <bytegen/expressions.hpp>
 #include <bytegen/instructions.hpp>
@@ -268,14 +270,17 @@ namespace vysionc
                     }
                     size_t total = declaration->params.size();
                     size_t required = 0;
+                    bool open_ended = !declaration->params.empty() && declaration->params.back() &&
+                                      declaration->params.back()->is_varg;
                     for (const auto& param : declaration->params)
                     {
-                        if (!param->default_value)
+                        // vargs takes any number of extra arguments and never requires one.
+                        if (!param->default_value && !param->is_varg)
                         {
                             ++required;
                         }
                     }
-                    if (argc >= required && argc <= total)
+                    if (argc >= required && (argc <= total || open_ended))
                     {
                         return candidate;
                     }
@@ -350,6 +355,10 @@ namespace vysionc
             if (const auto* postfix = dynamic_cast<const nodes::PostfixExpr*>(&expr))
             {
                 return Postfix(*postfix);
+            }
+            if (const auto* pull = dynamic_cast<const nodes::PullExpr*>(&expr))
+            {
+                return Pull(*pull);
             }
             if (const auto* unionid = dynamic_cast<const nodes::UnionidExpr*>(&expr))
             {
@@ -543,24 +552,64 @@ namespace vysionc
             return tuple;
         }
 
-        // Field offsets are assigned in declaration order, each aligned to its own alignment.
-        bool Instance_Layout(Context& ctx, const Symbol& klass, std::vector<InstanceField>& fields, uint32_t& size)
+        // Splits a qualified name such as 'a::b::c' into its segments.
+        static std::vector<std::string> Split_Qualified(const std::string& name)
         {
-            size = 0;
-            fields.clear();
-            const nodes::ClassDecl* decl = klass.Class();
-            if (decl == nullptr || !decl->body)
+            std::vector<std::string> parts;
+            for (std::size_t start = 0;;)
+            {
+                std::size_t sep = name.find("::", start);
+                parts.push_back(name.substr(start, sep == std::string::npos ? std::string::npos : sep - start));
+                if (sep == std::string::npos)
+                {
+                    break;
+                }
+                start = sep + 2;
+            }
+            return parts;
+        }
+
+        // Appends the instance fields of 'klass' after the fields of its base classes, so a derived
+        // class keeps the offsets of its bases. 'visiting' holds the classes on the current inheritance
+        // path and stops cyclic inheritance from recursing forever.
+        static bool Append_Instance_Fields(Context& ctx, const Symbol& klass, std::vector<InstanceField>& fields,
+                                           uint32_t& size, std::set<const Symbol*>& visiting)
+        {
+            if (!visiting.insert(&klass).second)
             {
                 return true;
             }
 
-            for (const auto& member : decl->body->members)
+            for (const Symbol* base : klass.bases)
             {
-                if (!member || member->id != vysionc::AstIds::FIELD_DECL)
+                if (base != nullptr && !Append_Instance_Fields(ctx, *base, fields, size, visiting))
+                {
+                    visiting.erase(&klass);
+                    return false;
+                }
+            }
+
+            const nodes::ClassDecl* decl = klass.Class();
+            if (decl == nullptr || !decl->body)
+            {
+                visiting.erase(&klass);
+                return true;
+            }
+
+            // Field offsets are assigned in declaration order, each aligned to its own alignment.
+            // Class bodies hold CLASS_MEMBER wrappers; the field itself is the wrapper's inner node.
+            for (const auto& outer : decl->body->members)
+            {
+                if (!outer || outer->id != vysionc::AstIds::CLASS_MEMBER)
                 {
                     continue;
                 }
-                const auto& field = static_cast<const nodes::FieldDecl&>(*member);
+                const auto& wrapper = static_cast<const nodes::ClassMember&>(*outer);
+                if (!wrapper.member || wrapper.member->id != vysionc::AstIds::FIELD_DECL)
+                {
+                    continue;
+                }
+                const auto& field = static_cast<const nodes::FieldDecl&>(*wrapper.member);
                 if (field.is_static)
                 {
                     continue;
@@ -568,12 +617,14 @@ namespace vysionc
                 if (!field.type)
                 {
                     ctx.Error("campo sem tipo: " + field.name);
+                    visiting.erase(&klass);
                     return false;
                 }
                 TypeLayout layout = Layout_Of(ctx.types.From_Type(*field.type));
                 if (layout.size == 0 || layout.align == 0)
                 {
                     ctx.Error("tipo de campo ainda não suportado: " + field.name);
+                    visiting.erase(&klass);
                     return false;
                 }
                 uint32_t offset = (size + layout.align - 1) / layout.align * layout.align;
@@ -581,12 +632,47 @@ namespace vysionc
                 entry.field = &field;
                 entry.offset = offset;
                 entry.layout = layout;
+                entry.owner = &klass;
                 fields.push_back(entry);
                 size = offset + layout.size;
             }
 
+            visiting.erase(&klass);
+            return true;
+        }
+
+        bool Instance_Layout(Context& ctx, const Symbol& klass, std::vector<InstanceField>& fields, uint32_t& size)
+        {
+            size = 0;
+            fields.clear();
+            std::set<const Symbol*> visiting;
+            if (!Append_Instance_Fields(ctx, klass, fields, size, visiting))
+            {
+                return false;
+            }
             size = (size + 7) / 8 * 8;
             return true;
+        }
+
+        // Finds an instance field by name, searching the class first and then its bases.
+        // The most derived declaration wins, so the search walks the layout from the end.
+        static bool Find_Instance_Field(Context& ctx, const Symbol& klass, const std::string& name, InstanceField& out)
+        {
+            std::vector<InstanceField> fields;
+            uint32_t size = 0;
+            if (!Instance_Layout(ctx, klass, fields, size))
+            {
+                return false;
+            }
+            for (auto it = fields.rbegin(); it != fields.rend(); ++it)
+            {
+                if (it->field != nullptr && it->field->name == name)
+                {
+                    out = *it;
+                    return true;
+                }
+            }
+            return false;
         }
 
         // Picks the first constructor whose parameters accept the given argument count.
@@ -717,7 +803,7 @@ namespace vysionc
 
         std::optional<Value> ExpressionGen::Acquire_Value(const TypeInfo& type, const TypeLayout& layout)
         {
-            if (!layout.Is_Scalar() || layout.klass == ValueClass::Float)
+            if (!layout.Is_Scalar())
             {
                 __Fn.Ctx().Error("tipo ainda não suportado em registrador");
                 return std::nullopt;
@@ -738,6 +824,16 @@ namespace vysionc
 
         std::optional<Value> ExpressionGen::Convert(Value value, const TypeLayout& target)
         {
+            // Storing, returning or passing a float uses its bits, so it leaves the IEEE domain first.
+            if (value.ieee)
+            {
+                std::optional<Value> plain = From_Ieee(value);
+                if (!plain)
+                {
+                    return std::nullopt;
+                }
+                value = *plain;
+            }
             if (value.reg == Reg::None || !target.Is_Scalar())
             {
                 __Fn.Ctx().Error("conversão entre tipos incompatíveis");
@@ -821,7 +917,7 @@ namespace vysionc
             return nullptr;
         }
 
-        std::optional<Value> ExpressionGen::Load_Variable(const std::string& name, const nodes::node& /*origin*/)
+        std::optional<Value> ExpressionGen::Load_Variable(const std::string& name, const nodes::node& origin)
         {
             if (LocalVariable* local = __Fn.Locals().Find(name))
             {
@@ -911,6 +1007,22 @@ namespace vysionc
                     __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(value->reg)});
                     value->owns_managed_reference = true;
                 }
+                return value;
+            }
+
+            // Not a local or global: the name may be an instance field, qualified (obj::field) or implicit.
+            std::vector<std::string> path = Split_Qualified(name);
+            Value receiver;
+            InstanceField field;
+            Member_Lookup lookup = Resolve_Instance_Field(path, origin, receiver, field);
+            if (lookup == Member_Lookup::Failed)
+            {
+                return std::nullopt;
+            }
+            if (lookup == Member_Lookup::Found)
+            {
+                std::optional<Value> value = Read_Field(receiver, field);
+                Release(receiver);
                 return value;
             }
 
@@ -1080,6 +1192,312 @@ namespace vysionc
             return false;
         }
 
+        // Resolves 'root::field::...' against instance fields. The root is a variable that holds a class
+        // instance, or, when no variable has that name, a field of the current 'this'. The first phase only
+        // reads types, so NotApplicable returns before any instruction is emitted.
+        // Phase 1 of field resolution: reads types only and emits no code. Returns Found with the field
+        // chain in 'plan', or Not_Applicable when the path does not name an instance field.
+        ExpressionGen::Member_Lookup ExpressionGen::Plan_Instance_Field(const std::vector<std::string>& path,
+                                                                       Field_Path& plan)
+        {
+            Context& ctx = __Fn.Ctx();
+            if (path.empty())
+            {
+                return Member_Lookup::Not_Applicable;
+            }
+
+            // A local or global variable shadows any field with the same name.
+            std::string root;
+            const Symbol* owner = nullptr;
+            size_t first_step = 0;
+            TypeInfo root_type;
+            bool is_variable = false;
+            if (LocalVariable* local = __Fn.Locals().Find(path[0]))
+            {
+                root_type = local->type;
+                is_variable = true;
+            }
+            else
+            {
+                const Symbol* symbol = nullptr;
+                if (Find_Global(path[0], &symbol) != nullptr && symbol != nullptr)
+                {
+                    root_type = ctx.types.From_Symbol(*symbol);
+                    is_variable = true;
+                }
+            }
+
+            if (is_variable)
+            {
+                if (root_type.is_atomic || !Is_Managed_Instance(root_type))
+                {
+                    return Member_Lookup::Not_Applicable;
+                }
+                root = path[0];
+                owner = root_type.klass;
+                first_step = 1;
+            }
+            else
+            {
+                const LocalVariable* self = __Fn.Locals().Find("this");
+                if (self == nullptr || !Is_Managed_Instance(self->type))
+                {
+                    return Member_Lookup::Not_Applicable;
+                }
+                root = "this";
+                owner = self->type.klass;
+                first_step = 0;
+            }
+
+            std::vector<InstanceField>& steps = plan.steps;
+            const Symbol* current = owner;
+            for (size_t k = first_step; k < path.size(); ++k)
+            {
+                if (current == nullptr)
+                {
+                    return Member_Lookup::Not_Applicable;
+                }
+                InstanceField entry;
+                if (!Find_Instance_Field(ctx, *current, path[k], entry))
+                {
+                    return Member_Lookup::Not_Applicable;
+                }
+                steps.push_back(entry);
+                if (k + 1 < path.size())
+                {
+                    TypeInfo inner = ctx.types.From_Type(*entry.field->type);
+                    if (inner.is_atomic || !Is_Managed_Instance(inner))
+                    {
+                        return Member_Lookup::Not_Applicable;
+                    }
+                    current = inner.klass;
+                }
+            }
+            if (steps.empty())
+            {
+                return Member_Lookup::Not_Applicable;
+            }
+            plan.root = root;
+            return Member_Lookup::Found;
+        }
+
+        // Phase 2 of field resolution: emits the loads for a plan produced by Plan_Instance_Field.
+        ExpressionGen::Member_Lookup ExpressionGen::Resolve_Instance_Field(const std::vector<std::string>& path,
+                                                                          const nodes::node& origin, Value& receiver,
+                                                                          InstanceField& field)
+        {
+            Context& ctx = __Fn.Ctx();
+            Field_Path plan;
+            if (Plan_Instance_Field(path, plan) != Member_Lookup::Found)
+            {
+                return Member_Lookup::Not_Applicable;
+            }
+            const std::string& root = plan.root;
+            const std::vector<InstanceField>& steps = plan.steps;
+
+            // Load the root object and follow every intermediate field. Each object reached this way
+            // is retained while it is held in a register, so the reference is always balanced. and follow every intermediate field. Each object reached this
+            // way is retained while it is held in a register, so the reference is always balanced.
+            std::optional<Value> cursor = Load_Variable(root, origin);
+            if (!cursor)
+            {
+                return Member_Lookup::Failed;
+            }
+            for (size_t k = 0; k + 1 < steps.size(); ++k)
+            {
+                TypeInfo inner = ctx.types.From_Type(*steps[k].field->type);
+                std::optional<Value> next_object = Acquire_Value(inner, Pointer_Layout());
+                if (!next_object)
+                {
+                    Release(*cursor);
+                    return Member_Lookup::Failed;
+                }
+                __Fn.Emit().Emit(opcodes::getfield, {Operand::Register(next_object->reg),
+                                                     Operand::Register(cursor->reg),
+                                                     Operand::Word(steps[k].offset)});
+                __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(next_object->reg)});
+                next_object->owns_managed_reference = true;
+                Release(*cursor);
+                cursor = std::move(*next_object);
+            }
+
+            receiver = std::move(*cursor);
+            field = steps.back();
+            return Member_Lookup::Found;
+        }
+
+        // Loads a field of 'receiver'. Managed values are retained, as local loads retain theirs.
+        std::optional<Value> ExpressionGen::Read_Field(const Value& receiver, const InstanceField& field)
+        {
+            Context& ctx = __Fn.Ctx();
+            TypeInfo type = ctx.types.From_Type(*field.field->type);
+            if (type.is_atomic)
+            {
+                ctx.Error("campo atômico ainda não suportado: " + field.field->name);
+                return std::nullopt;
+            }
+
+            std::optional<Value> value = Acquire_Value(type, field.layout);
+            if (!value)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::getfield, {Operand::Register(value->reg), Operand::Register(receiver.reg),
+                                                 Operand::Word(field.offset)});
+            if (type.is_promise)
+            {
+                __Fn.Emit().Emit(opcodes::task_retain, {Operand::Register(value->reg)});
+                value->owns_managed_reference = true;
+            }
+            else if (Is_Managed_Char_Array(type) || Is_Managed_Instance(type))
+            {
+                __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(value->reg)});
+                value->owns_managed_reference = true;
+            }
+            return value;
+        }
+
+        // Stores 'value' into a field. The object takes over the reference carried by 'value', and the
+        // reference it held before is released first. Fields are zeroed when the object is allocated, and
+        // releasing a null reference is a no-op, so the first store needs no special case.
+        bool ExpressionGen::Write_Field(const Value& receiver, const InstanceField& field, Value& value)
+        {
+            Context& ctx = __Fn.Ctx();
+            TypeInfo type = ctx.types.From_Type(*field.field->type);
+            if (type.is_atomic)
+            {
+                ctx.Error("campo atômico ainda não suportado: " + field.field->name);
+                return false;
+            }
+
+            std::optional<Value> converted = Convert(value, field.layout);
+            if (!converted)
+            {
+                return false;
+            }
+            value = *converted;
+
+            if (type.is_promise || Is_Managed_Char_Array(type) || Is_Managed_Instance(type))
+            {
+                std::optional<Value> previous = Acquire_Value(type, field.layout);
+                if (!previous)
+                {
+                    return false;
+                }
+                __Fn.Emit().Emit(opcodes::getfield, {Operand::Register(previous->reg),
+                                                     Operand::Register(receiver.reg), Operand::Word(field.offset)});
+                __Fn.Emit().Emit(type.is_promise ? opcodes::task_release : opcodes::managed_release,
+                                 {Operand::Register(previous->reg)});
+                Release(*previous);
+            }
+
+            __Fn.Emit().Emit(opcodes::setfield, {Operand::Register(receiver.reg), Operand::Word(field.offset),
+                                                 Operand::Register(value.reg)});
+            value.owns_managed_reference = false;
+            return true;
+        }
+
+        // Reads a member chain such as 'this.field' or 'obj.field.inner'. Returns false when the expression
+        // is not a plain identifier followed only by member accesses.
+        bool ExpressionGen::Member_Chain(const nodes::Expr& expr, std::vector<std::string>& chain)
+        {
+            const auto* postfix = dynamic_cast<const nodes::PostfixExpr*>(&expr);
+            if (postfix == nullptr || postfix->parts.empty() || !postfix->primary)
+            {
+                return false;
+            }
+            std::string first;
+            if (!Simple_Name(*postfix->primary, first))
+            {
+                return false;
+            }
+            chain = Split_Qualified(first);
+            for (const auto& part : postfix->parts)
+            {
+                const auto* member = dynamic_cast<const nodes::MemberExpr*>(part.get());
+                if (member == nullptr)
+                {
+                    return false;
+                }
+                chain.push_back(member->name);
+            }
+            return true;
+        }
+
+        // Assignment to 'root::field::...'. The right-hand side is evaluated first, as for variables.
+        std::optional<Value> ExpressionGen::Member_Assignment(const nodes::AssignmentExpr& expr,
+                                                              const std::vector<std::string>& path)
+        {
+            Context& ctx = __Fn.Ctx();
+            std::optional<Value> rhs = Generate(*expr.value);
+            if (!rhs)
+            {
+                return std::nullopt;
+            }
+            Value result = std::move(*rhs);
+
+            Value receiver;
+            InstanceField field;
+            Member_Lookup lookup = Resolve_Instance_Field(path, expr, receiver, field);
+            if (lookup != Member_Lookup::Found)
+            {
+                Release(result);
+                if (lookup == Member_Lookup::Not_Applicable)
+                {
+                    ctx.Error("atribuição a membro ainda não suportada: " + Join_Path(path));
+                }
+                return std::nullopt;
+            }
+
+            if (expr.op != Op::OP_ASSIGN)
+            {
+                Op base = Base_Of_Compound(expr.op);
+                if (base == Op::UNKNOWN)
+                {
+                    ctx.Error("operador de atribuição ainda não suportado");
+                    Release(receiver);
+                    Release(result);
+                    return std::nullopt;
+                }
+                std::optional<Value> current = Read_Field(receiver, field);
+                if (!current)
+                {
+                    Release(receiver);
+                    Release(result);
+                    return std::nullopt;
+                }
+                std::optional<Value> combined = Apply(base, *current, result, expr);
+                if (!combined)
+                {
+                    Release(receiver);
+                    Release(result);
+                    return std::nullopt;
+                }
+                result = *combined;
+            }
+
+            TypeInfo field_type = ctx.types.From_Type(*field.field->type);
+            const bool managed = field_type.is_promise || Is_Managed_Char_Array(field_type) ||
+                                 Is_Managed_Instance(field_type);
+            if (!Write_Field(receiver, field, result))
+            {
+                Release(receiver);
+                Release(result);
+                return std::nullopt;
+            }
+
+            if (managed)
+            {
+                // Like variable assignment, a managed target yields the reference that was stored.
+                std::optional<Value> reloaded = Read_Field(receiver, field);
+                Release(receiver);
+                Release(result);
+                return reloaded;
+            }
+            Release(receiver);
+            return result;
+        }
+
         std::optional<Value> ExpressionGen::Literal(const nodes::ValueExpr& literal)
         {
             if (dynamic_cast<const nodes::IntegerLiteral*>(&literal))
@@ -1121,8 +1539,11 @@ namespace vysionc
             {
                 return String_Literal(literal.value);
             }
-            if (dynamic_cast<const nodes::FloatLiteral*>(&literal) ||
-                dynamic_cast<const nodes::FormatLiteral*>(&literal))
+            if (dynamic_cast<const nodes::FloatLiteral*>(&literal))
+            {
+                return Float_Literal(literal.value);
+            }
+            if (dynamic_cast<const nodes::FormatLiteral*>(&literal))
             {
                 __Fn.Ctx().Error("literal de ponto flutuante ou formato ainda não suportado");
                 return std::nullopt;
@@ -1175,8 +1596,60 @@ namespace vysionc
             return value;
         }
 
+        bool ExpressionGen::Variable_Operator(const std::string& name, LexerIds op, const Symbol** method)
+        {
+            Context& ctx = __Fn.Ctx();
+            TypeInfo type;
+            if (LocalVariable* local = __Fn.Locals().Find(name))
+            {
+                type = local->type;
+            }
+            else
+            {
+                const Symbol* variable = nullptr;
+                if (Find_Global(name, &variable) != nullptr && variable != nullptr)
+                {
+                    type = ctx.types.From_Symbol(*variable);
+                }
+            }
+
+            if (type.klass == nullptr || type.is_atomic || type.pointers != 0 || type.arrays != 0)
+            {
+                return false;
+            }
+
+            for (Symbol* candidate : ctx.resolver.Find_Members(*type.klass, Operator_Method_Name(op)))
+            {
+                const nodes::FuncDecl* declaration = candidate->Function();
+                if (declaration != nullptr && !declaration->is_static && declaration->operator_op == op &&
+                    declaration->params.size() == 1)
+                {
+                    *method = candidate;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         std::optional<Value> ExpressionGen::Binary(const nodes::Binary& expr)
         {
+            // 'a OP b' where 'a' is a class variable with an operator member: a call to that member.
+            if (expr.operands.size() == 2 && expr.ops.size() == 1)
+            {
+                std::string name;
+                const Symbol* method = nullptr;
+                if (Simple_Name(*expr.operands[0], name) && Variable_Operator(name, expr.ops[0], &method))
+                {
+                    std::optional<Value> receiver = Load_Variable(name, expr);
+                    if (!receiver)
+                    {
+                        return std::nullopt;
+                    }
+                    std::vector<const nodes::Expr*> args{expr.operands[1].get()};
+                    return __Calls->Call_Function(*method, args, expr, &*receiver);
+                }
+            }
+
             // Flat sequence of operands and operators -> postfix notation (shunting-yard).
             struct Token
             {
@@ -1284,6 +1757,14 @@ namespace vysionc
             }
 
             bool comparison = Is_Comparison(op);
+            if (left.layout.klass == ValueClass::Float || right.layout.klass == ValueClass::Float)
+            {
+                if (comparison)
+                {
+                    return Float_Compare(op, left, right);
+                }
+                return Float_Apply(op, left, right, result_type);
+            }
             TypeLayout work = left.layout.size >= right.layout.size ? left.layout : right.layout;
             if (!work.Is_Scalar() || work.klass == ValueClass::Float || work.size == 0)
             {
@@ -1390,8 +1871,27 @@ namespace vysionc
             std::string name;
             if (!Simple_Name(*expr.target, name))
             {
-                __Fn.Ctx().Error("atribuição a expressão complexa ainda não suportada");
-                return std::nullopt;
+                // A chain such as 'this.field' is parsed as a postfix expression with member parts.
+                std::vector<std::string> chain;
+                if (!Member_Chain(*expr.target, chain))
+                {
+                    __Fn.Ctx().Error("atribuição a expressão complexa ainda não suportada");
+                    return std::nullopt;
+                }
+                return Member_Assignment(expr, chain);
+            }
+
+            // A qualified name such as 'obj::field' is a member target. A simple name is one only when
+            // it is not a local or global variable and names an instance field of 'this'.
+            std::vector<std::string> path = Split_Qualified(name);
+            if (path.size() > 1)
+            {
+                return Member_Assignment(expr, path);
+            }
+            Field_Path plan;
+            if (Plan_Instance_Field(path, plan) == Member_Lookup::Found)
+            {
+                return Member_Assignment(expr, path);
             }
 
             std::optional<Value> rhs = Generate(*expr.value);
@@ -1406,6 +1906,19 @@ namespace vysionc
 
             if (expr.op != Op::OP_ASSIGN)
             {
+                // 'a op= b' on a class variable: a call to its compound operator member.
+                const Symbol* method = nullptr;
+                if (Variable_Operator(name, expr.op, &method))
+                {
+                    std::optional<Value> receiver = Load_Variable(name, expr);
+                    if (!receiver)
+                    {
+                        return std::nullopt;
+                    }
+                    std::vector<const nodes::Expr*> args{expr.value.get()};
+                    return __Calls->Call_Function(*method, args, expr, &*receiver);
+                }
+
                 Op base = Base_Of_Compound(expr.op);
                 if (base == Op::UNKNOWN)
                 {
@@ -1514,6 +2027,19 @@ namespace vysionc
 
             if (i == expr.parts.size())
             {
+                Value receiver;
+                InstanceField field;
+                Member_Lookup lookup = Resolve_Instance_Field(path, expr, receiver, field);
+                if (lookup == Member_Lookup::Failed)
+                {
+                    return std::nullopt;
+                }
+                if (lookup == Member_Lookup::Found)
+                {
+                    std::optional<Value> value = Read_Field(receiver, field);
+                    Release(receiver);
+                    return value;
+                }
                 if (path.size() == 1)
                 {
                     return Load_Variable(first, expr);
@@ -1749,6 +2275,10 @@ namespace vysionc
             {
                 return std::nullopt;
             }
+            if (expr.kind == LexerIds::REINTERPRET)
+            {
+                return Reinterpret(*operand, target);
+            }
             if (Is_Union_Type(operand->type) && !Is_Union_Type(target))
             {
                 return Union_Member(*operand, target);
@@ -1833,6 +2363,11 @@ namespace vysionc
                 int matches = 0;
                 for (const TypeInfo& member : members)
                 {
+                    // Floats only enter a union by reinterpret: an int is never silently converted into a float.
+                    if (Layout_Of(member).klass == ValueClass::Float)
+                    {
+                        continue;
+                    }
                     if (ctx.types.Convert(value.type, member) == Conversion::Implicit)
                     {
                         implicit = &member;
@@ -1849,14 +2384,24 @@ namespace vysionc
             }
 
             TypeLayout member_layout = Layout_Of(*chosen);
-            if (!member_layout.Is_Scalar() || member_layout.klass == ValueClass::Float || member_layout.size > 8)
+            if (!member_layout.Is_Scalar() || member_layout.size > 8)
             {
                 ctx.Error("membro de union ainda não suportado pelo backend: " + ctx.types.To_String(*chosen));
                 Release(value);
                 return std::nullopt;
             }
 
-            std::optional<Value> payload = Convert(value, member_layout);
+            std::optional<Value> payload;
+            if (member_layout.klass == ValueClass::Float)
+            {
+                // The float's bit pattern is stored as an integer of the same width.
+                TypeInfo bits = TypeInfo::Primitive(member_layout.size == 4 ? LexerIds::INT : LexerIds::LONG);
+                payload = Reinterpret(value, bits);
+            }
+            else
+            {
+                payload = Convert(value, member_layout);
+            }
             if (!payload)
             {
                 return std::nullopt;
@@ -1936,12 +2481,297 @@ namespace vysionc
             {
                 return std::nullopt;
             }
-            std::optional<Value> result = Convert(*payload, Layout_Of(member));
+            TypeLayout target = Layout_Of(member);
+            if (target.klass == ValueClass::Float)
+            {
+                std::optional<Value> bits = Convert(*payload, Primitive_Layout(target.size == 4 ? LexerIds::INT : LexerIds::LONG));
+                if (!bits)
+                {
+                    return std::nullopt;
+                }
+                return Reinterpret(*bits, member);
+            }
+            std::optional<Value> result = Convert(*payload, target);
             if (!result)
             {
                 return std::nullopt;
             }
             result->type = member;
+            return result;
+        }
+
+        std::optional<Value> ExpressionGen::Reinterpret(Value value, const TypeInfo& target)
+        {
+            if (value.ieee)
+            {
+                std::optional<Value> plain = From_Ieee(value);
+                if (!plain)
+                {
+                    return std::nullopt;
+                }
+                value = *plain;
+            }
+            TypeLayout layout = Layout_Of(target);
+            if (!layout.Is_Scalar() || value.layout.size != layout.size)
+            {
+                __Fn.Ctx().Error("reinterpret exige valores do mesmo tamanho em bits");
+                Release(value);
+                return std::nullopt;
+            }
+            std::optional<Reg> dst = __Fn.Temps().Acquire(layout.size, layout.is_signed);
+            if (!dst)
+            {
+                Release(value);
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::reinterpret, {Operand::Register(*dst), Operand::Register(value.reg)});
+            Release(value);
+
+            Value result;
+            result.reg = *dst;
+            result.type = target;
+            result.layout = layout;
+            result.owned = true;
+            return result;
+        }
+    }
+}
+
+namespace vysionc
+{
+    namespace bytegen
+    {
+        // Integer domain -> IEEE domain. The bits are copied unchanged (reinterpret).
+        std::optional<Value> ExpressionGen::To_Ieee(Value value)
+        {
+            if (value.ieee)
+            {
+                return value;
+            }
+            // The bits do not change, so the transfer happens in the same register: no extra temporary is needed.
+            __Fn.Emit().Emit(opcodes::reinterpret, {Operand::Register(value.reg), Operand::Register(value.reg)});
+            value.ieee = true;
+            __Fn.Ctx().float_stats.transfers++;
+            return value;
+        }
+
+        // IEEE domain -> integer domain. The bits are copied unchanged (reinterpret).
+        std::optional<Value> ExpressionGen::From_Ieee(Value value)
+        {
+            if (!value.ieee)
+            {
+                return value;
+            }
+            __Fn.Emit().Emit(opcodes::reinterpret, {Operand::Register(value.reg), Operand::Register(value.reg)});
+            value.ieee = false;
+            __Fn.Ctx().float_stats.transfers++;
+            return value;
+        }
+
+        // Floating comparison: emits fcmp with the condition as its fourth operand. The result is a boolean.
+        std::optional<Value> ExpressionGen::Float_Compare(LexerIds op, Value left, Value right)
+        {
+            Context& ctx = __Fn.Ctx();
+            FloatCompare cond = FloatCompare::Equal;
+            switch (op)
+            {
+                case LexerIds::OP_EQUAL: cond = FloatCompare::Equal; break;
+                case LexerIds::OP_NOT_EQUAL: cond = FloatCompare::NotEqual; break;
+                case LexerIds::OP_LESS: cond = FloatCompare::Less; break;
+                case LexerIds::OP_LESS_EQUAL: cond = FloatCompare::LessEqual; break;
+                case LexerIds::OP_GREATER: cond = FloatCompare::Greater; break;
+                case LexerIds::OP_GREATER_EQUAL: cond = FloatCompare::GreaterEqual; break;
+                default:
+                    ctx.Error("comparação de ponto flutuante não suportada");
+                    Release(left);
+                    Release(right);
+                    return std::nullopt;
+            }
+            if (left.layout.size != right.layout.size)
+            {
+                ctx.Error("comparação float entre tamanhos diferentes ainda não suportada (conversão numérica)");
+                Release(left);
+                Release(right);
+                return std::nullopt;
+            }
+
+            TypeInfo boolean = TypeInfo::Primitive(LexerIds::BOOLEAN);
+            std::optional<Value> result = Acquire_Value(boolean, Primitive_Layout(LexerIds::BOOLEAN));
+            if (!result)
+            {
+                Release(left);
+                Release(right);
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::fcmp, {Operand::Register(result->reg), Operand::Register(left.reg),
+                                              Operand::Register(right.reg),
+                                              Operand::Word(static_cast<uint32_t>(cond))});
+            Release(left);
+            Release(right);
+            return result;
+        }
+
+        std::optional<Value> ExpressionGen::Float_Apply(LexerIds op, Value left, Value right, const TypeInfo& result_type)
+        {
+            opcodes code;
+            switch (op)
+            {
+                case LexerIds::OP_ADD: code = opcodes::fadd; break;
+                case LexerIds::OP_SUB: code = opcodes::fsub; break;
+                case LexerIds::OP_MUL: code = opcodes::fmul; break;
+                case LexerIds::OP_DIV: code = opcodes::fdiv; break;
+                default:
+                    __Fn.Ctx().Error("operador float ainda não suportado pelo backend");
+                    Release(left);
+                    Release(right);
+                    return std::nullopt;
+            }
+            if (left.layout.size != right.layout.size)
+            {
+                __Fn.Ctx().Error("operação float entre tamanhos diferentes ainda não suportada (conversão numérica)");
+                Release(left);
+                Release(right);
+                return std::nullopt;
+            }
+
+            std::optional<Value> a = To_Ieee(left);
+            if (!a)
+            {
+                Release(right);
+                return std::nullopt;
+            }
+            std::optional<Value> b = To_Ieee(right);
+            if (!b)
+            {
+                Release(*a);
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(code, {Operand::Register(a->reg), Operand::Register(b->reg)});
+            Release(*b);
+            __Fn.Ctx().float_stats.operations++;
+
+            a->type = result_type;
+            a->layout = Layout_Of(result_type);
+            a->ieee = true;
+            return a;
+        }
+
+        // A float literal is its IEEE bit pattern, held in an integer register.
+        std::optional<Value> ExpressionGen::Float_Literal(const std::string& text)
+        {
+            double number = std::stod(text);
+            uint64_t bits = 0;
+            std::memcpy(&bits, &number, sizeof bits);
+            TypeInfo type = TypeInfo::Primitive(LexerIds::DOUBLE);
+            std::optional<Value> value = Acquire_Value(type, Layout_Of(type));
+            if (!value)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::movi, {Operand::Register(value->reg), Operand::Immediate(static_cast<int64_t>(bits))});
+            return value;
+        }
+    }
+}
+
+namespace vysionc
+{
+    namespace bytegen
+    {
+        // Reads the current entry of the vargs pack as T. A missing entry or a type id that does not match ends the program.
+        std::optional<Value> ExpressionGen::Pull(const nodes::PullExpr& expr)
+        {
+            Context& ctx = __Fn.Ctx();
+            const FunctionState::VargsSlots* vargs = __Fn.Vargs();
+            if (vargs == nullptr || vargs->name != expr.target || !expr.type)
+            {
+                ctx.Error("pull<T>() fora de um parâmetro vargs: " + expr.target);
+                return std::nullopt;
+            }
+            TypeInfo type = ctx.types.From_Type(*expr.type);
+            TypeInfo word = TypeInfo::Primitive(LexerIds::ULONG);
+            TypeLayout word_layout = Primitive_Layout(LexerIds::ULONG);
+            Emitter& emitter = __Fn.Emit();
+
+            // Bounds: index < count, where count is the first word of the pack. The count is read into the
+            // pack's own register, so the check needs two temporaries.
+            std::optional<Value> index = Acquire_Value(word, word_layout);
+            std::optional<Value> pack = Acquire_Value(word, word_layout);
+            if (!index || !pack)
+            {
+                return std::nullopt;
+            }
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(index->reg), Operand::Word(vargs->index)});
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(pack->reg), Operand::Word(vargs->pack)});
+            emitter.Emit(opcodes::getfield, {Operand::Register(pack->reg), Operand::Register(pack->reg), Operand::Word(0)});
+            LabelId in_range = ctx.labels.Create("pull.in_range");
+            emitter.Emit(opcodes::cmplt, {Operand::Register(index->reg), Operand::Register(pack->reg)});
+            emitter.Emit(opcodes::test, {Operand::Register(index->reg)});
+            emitter.Emit(opcodes::jnz, {Operand::Label(in_range)});
+            emitter.Emit(opcodes::movi, {Operand::Register(pack->reg), Operand::Immediate(1)});
+            emitter.Emit(opcodes::exit, {Operand::Register(pack->reg)});
+            emitter.Bind(in_range);
+            Release(*index);
+            Release(*pack);
+
+            // Type check: the entry's type id must be the id of T.
+            std::optional<Value> cursor = Acquire_Value(word, word_layout);
+            std::optional<Value> tag = Acquire_Value(word, word_layout);
+            if (!cursor || !tag)
+            {
+                return std::nullopt;
+            }
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(cursor->reg), Operand::Word(vargs->cursor)});
+            emitter.Emit(opcodes::getfield, {Operand::Register(tag->reg), Operand::Register(cursor->reg), Operand::Word(0)});
+            std::optional<Value> expected = Typeid_Of(type);
+            if (!expected)
+            {
+                return std::nullopt;
+            }
+            LabelId matches = ctx.labels.Create("pull.matches");
+            emitter.Emit(opcodes::cmpeq, {Operand::Register(tag->reg), Operand::Register(expected->reg)});
+            emitter.Emit(opcodes::test, {Operand::Register(tag->reg)});
+            emitter.Emit(opcodes::jnz, {Operand::Label(matches)});
+            emitter.Emit(opcodes::movi, {Operand::Register(expected->reg), Operand::Immediate(1)});
+            emitter.Emit(opcodes::exit, {Operand::Register(expected->reg)});
+            emitter.Bind(matches);
+            Release(*tag);
+            Release(*expected);
+
+            // Value word, then advance: cursor += 16 (one entry), index += 1 (reloaded from its slot).
+            std::optional<Value> raw = Acquire_Value(word, word_layout);
+            std::optional<Value> step = Acquire_Value(word, word_layout);
+            if (!raw || !step)
+            {
+                return std::nullopt;
+            }
+            emitter.Emit(opcodes::getfield, {Operand::Register(raw->reg), Operand::Register(cursor->reg), Operand::Word(8)});
+            emitter.Emit(opcodes::movi, {Operand::Register(step->reg), Operand::Immediate(16)});
+            emitter.Emit(opcodes::addx, {Operand::Register(cursor->reg), Operand::Register(step->reg)});
+            emitter.Emit(opcodes::storelocal, {Operand::Word(vargs->cursor), Operand::Register(cursor->reg)});
+            Release(*cursor);
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(step->reg), Operand::Word(vargs->index)});
+            emitter.Emit(opcodes::inc, {Operand::Register(step->reg)});
+            emitter.Emit(opcodes::storelocal, {Operand::Word(vargs->index), Operand::Register(step->reg)});
+            Release(*step);
+
+            // Bits -> T. A float is read back through its integer bit pattern (reinterpret).
+            TypeLayout target = Layout_Of(type);
+            if (target.klass == ValueClass::Float)
+            {
+                std::optional<Value> bits = Convert(*raw, Primitive_Layout(target.size == 4 ? LexerIds::INT : LexerIds::LONG));
+                if (!bits)
+                {
+                    return std::nullopt;
+                }
+                return Reinterpret(*bits, type);
+            }
+            std::optional<Value> result = Convert(*raw, target);
+            if (!result)
+            {
+                return std::nullopt;
+            }
+            result->type = type;
             return result;
         }
     }

@@ -194,7 +194,7 @@ namespace vysionc
 
     bool ParserStatement::ParseBaseList(ParserDecls& parser, const Tokens& T, int cursor, int& endptr)
     {
-        //[: BASE, ...]
+        //[: NAME, ...]
         //^
         if(!ParserStatement::Is(T, cursor, LexerIds::COLON))
         {

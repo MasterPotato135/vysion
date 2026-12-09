@@ -122,6 +122,10 @@ namespace vysionc
         Expr_Result Analyze_Value(const nodes::ValueExpr& value, const nodes::node& origin);
         Expr_Result Analyze_Assignment(const nodes::AssignmentExpr& expression);
         Expr_Result Analyze_Binary(const nodes::Binary& expression);
+        // Overloaded operators: the class member implementing 'op' for a class value, or nullptr.
+        const Symbol* Find_Operator(const TypeInfo& type, LexerIds op);
+        TypeInfo Operator_Parameter(const nodes::FuncDecl& declaration);
+        TypeInfo Operator_Result(const nodes::FuncDecl& declaration);
         Expr_Result Analyze_Unary(const nodes::UnaryExpr& expression);
         Expr_Result Analyze_Postfix(const nodes::PostfixExpr& expression);
         Expr_Result Analyze_Call(const nodes::CallExpr& call, const Expr_Result& callee,

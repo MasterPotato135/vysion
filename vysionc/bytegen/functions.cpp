@@ -63,6 +63,16 @@ namespace vysionc
             return __Name;
         }
 
+        void FunctionState::Set_Vargs(const VargsSlots& slots)
+        {
+            __Vargs = slots;
+        }
+
+        const FunctionState::VargsSlots* FunctionState::Vargs() const
+        {
+            return __Vargs ? &*__Vargs : nullptr;
+        }
+
         bool FunctionState::Is_Async() const
         {
             return __Is_Async;
@@ -275,6 +285,34 @@ namespace vysionc
             for (size_t i = 0; i < params.size(); ++i)
             {
                 const nodes::item& parameter = *params[i];
+                if (parameter.is_varg)
+                {
+                    // vargs arrive as one pack pointer: [count (8)][(type id, value) x count], see Pack_Varargs.
+                    // The cursor starts at the first entry, after the count.
+                    if (is_async || is_yield)
+                    {
+                        __Context.Error("vargs em funções async/yield ainda não suportados: " + name);
+                        return false;
+                    }
+                    TypeLayout pointer = Pointer_Layout();
+                    Reg arg_reg = Register_For_Layout(pointer, Column::Second);
+                    Reg work = Register_For_Layout(pointer, Column::Next);
+                    FunctionState::VargsSlots slots;
+                    slots.name = parameter.name;
+                    slots.pack = fn.Frame().Allocate(8, 8);
+                    slots.cursor = fn.Frame().Allocate(8, 8);
+                    slots.index = fn.Frame().Allocate(8, 8);
+                    __Context.emitter.Emit(opcodes::arg, {Operand::Register(arg_reg), Operand::Word(static_cast<uint32_t>(i) + shift)});
+                    __Context.emitter.Emit(opcodes::storelocal, {Operand::Word(slots.pack), Operand::Register(arg_reg)});
+                    __Context.emitter.Emit(opcodes::loadlocal, {Operand::Register(work), Operand::Word(slots.pack)});
+                    __Context.emitter.Emit(opcodes::movi, {Operand::Register(arg_reg), Operand::Immediate(8)});
+                    __Context.emitter.Emit(opcodes::addx, {Operand::Register(work), Operand::Register(arg_reg)});
+                    __Context.emitter.Emit(opcodes::storelocal, {Operand::Word(slots.cursor), Operand::Register(work)});
+                    __Context.emitter.Emit(opcodes::movi, {Operand::Register(work), Operand::Immediate(0)});
+                    __Context.emitter.Emit(opcodes::storelocal, {Operand::Word(slots.index), Operand::Register(work)});
+                    fn.Set_Vargs(slots);
+                    continue;
+                }
                 TypeInfo type = parameter.t ? __Context.types.From_Type(*parameter.t) : TypeInfo();
                 TypeLayout layout = Layout_Of(type);
 
@@ -366,7 +404,8 @@ namespace vysionc
             return ok;
         }
 
-        // Field initializers run on the receiver before the constructor body.
+        // Field initializers run on the receiver before the constructor body. Inherited initializers run
+        // first, through the field-initializer routine of the base class, which chains to its own base.
         bool FunctionGen::Emit_Field_Initializers(FunctionState& fn, ExpressionGen& expressions, const Symbol& klass)
         {
             std::vector<InstanceField> fields;
@@ -394,6 +433,52 @@ namespace vysionc
                 __Context.Error("inicializador de campo fora de construtor: " + klass.name);
                 return false;
             }
+
+            // Single inheritance: exactly one base may own initializers, and its routine runs them all.
+            const Symbol* inherited = nullptr;
+            for (const Symbol* base : klass.bases)
+            {
+                if (base == nullptr)
+                {
+                    continue;
+                }
+                std::vector<InstanceField> base_fields;
+                uint32_t base_size = 0;
+                if (!Instance_Layout(__Context, *base, base_fields, base_size))
+                {
+                    return false;
+                }
+                for (const InstanceField& entry : base_fields)
+                {
+                    if (entry.field->init)
+                    {
+                        if (inherited != nullptr && inherited != base)
+                        {
+                            __Context.Error("inicializadores herdados de mais de uma base ainda não suportados: " +
+                                            klass.name);
+                            return false;
+                        }
+                        inherited = base;
+                        break;
+                    }
+                }
+            }
+            if (inherited != nullptr)
+            {
+                // The receiver is the only argument of the base routine (argument 0).
+                std::optional<Value> self = expressions.Acquire_Value(TypeInfo::Class(&klass), Pointer_Layout());
+                if (!self)
+                {
+                    return false;
+                }
+                __Context.emitter.Emit(opcodes::loadlocal,
+                                       {Operand::Register(self->reg), Operand::Word(self_local->frame_offset)});
+                __Context.emitter.Emit(opcodes::push, {Operand::Register(self->reg)});
+                expressions.Release(*self);
+                __Context.emitter.Emit(opcodes::call, {Operand::Label(Implicit_Constructor_Label(__Context, *inherited))});
+                __Context.emitter.Emit(opcodes::stackfree, {Operand::Word(8)});
+            }
+
             std::optional<Value> self = expressions.Acquire_Value(TypeInfo::Class(&klass), Pointer_Layout());
             if (!self)
             {
@@ -405,7 +490,7 @@ namespace vysionc
             bool ok = true;
             for (const InstanceField& entry : fields)
             {
-                if (!entry.field->init)
+                if (!entry.field->init || entry.owner != &klass)
                 {
                     continue;
                 }

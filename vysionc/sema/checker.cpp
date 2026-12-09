@@ -408,6 +408,20 @@ namespace vysionc
                   "Funções yield de instância ainda não são suportadas.");
         }
 
+        if(function.operator_op != LexerIds::UNKNOWN)
+        {
+            if(function.is_static || __Classes.empty())
+            {
+                Error(DiagnosticKind::INVALID_MODIFIER, &function, function.name,
+                      "Um overload de operador deve ser membro de instancia de uma classe.");
+            }
+            if(function.params.size() != 1)
+            {
+                Error(DiagnosticKind::INVALID_ARGUMENTS, &function, function.name,
+                      "Um overload de operador recebe exatamente um parametro.");
+            }
+        }
+
         if(function.return_type)
         {
             context.return_type = __Types.From_Type(*function.return_type);
@@ -430,11 +444,17 @@ namespace vysionc
         Check_Type(return_type, origin);
         __Resolver.Enter(__Resolver.Create_Scope(ScopeKind::Function, __Resolver.Current()));
 
-        for(const auto& parameter : params)
+        for(size_t index = 0; index < params.size(); ++index)
         {
+            const auto& parameter = params[index];
             if(!parameter)
             {
                 continue;
+            }
+            if(parameter->is_varg && index + 1 != params.size())
+            {
+                Error(DiagnosticKind::INVALID_ARGUMENTS, parameter.get(), parameter->name,
+                      "vargs deve ser o último parâmetro da função.");
             }
             Check_Type(parameter->t.get(), *parameter);
             if(parameter->default_value)
@@ -1434,6 +1454,39 @@ namespace vysionc
             return;
         }
 
+        // reinterpret<T>(v): mesmos bits, outro tipo. Só entre primitivos escalares do mesmo tamanho em bits.
+        if(kind == LexerIds::REINTERPRET)
+        {
+            auto width = [](const TypeInfo& t) -> int {
+                if(t.klass || t.pointers > 0 || t.arrays > 0 || t.references > 0 || t.is_promise || t.is_tuple)
+                {
+                    return 0;
+                }
+                if(t.base == LexerIds::FLOAT)
+                {
+                    return 32;
+                }
+                if(t.base == LexerIds::DOUBLE)
+                {
+                    return 64;
+                }
+                if(t.base == LexerIds::BOOLEAN)
+                {
+                    return 8;
+                }
+                return t.Is_Integral() ? Integer_Bits(t.base) : 0;
+            };
+            int from_bits = width(actual);
+            int to_bits = width(to);
+            if(from_bits == 0 || to_bits == 0 || from_bits != to_bits)
+            {
+                Error(DiagnosticKind::TYPE_MISMATCH, &origin, "reinterpret",
+                      "reinterpret<" + __Types.To_String(to) + ">(...) exige primitivos escalares do mesmo tamanho; '" +
+                      __Types.To_String(from) + "' não pode ser reinterpretado.");
+            }
+            return;
+        }
+
         if(kind == LexerIds::LOSS_CAST)
         {
             // loss_cast<T>(v) só faz sentido entre tipos numéricos.
@@ -1712,6 +1765,32 @@ namespace vysionc
                 break;
             }
 
+            case vysionc::AstIds::PULL_EXPR:
+            {
+                const auto& pull = static_cast<const nodes::PullExpr&>(expression);
+                Check_Type(pull.type.get(), expression);
+                Lookup found = __Resolver.Find(pull.target, __Resolver.Current());
+                const nodes::item* parameter = nullptr;
+                for(Symbol* symbol : found.symbols)
+                {
+                    if(symbol->kind == vysionc::AstIds::PARAMETER)
+                    {
+                        parameter = dynamic_cast<const nodes::item*>(symbol->declaration);
+                    }
+                }
+                if(parameter == nullptr || !parameter->is_varg)
+                {
+                    Error(DiagnosticKind::INVALID_ARGUMENTS, &expression, pull.target,
+                          "pull<T>() só pode ser usado sobre um parâmetro vargs, mas '" + pull.target + "' não é.");
+                }
+                if(pull.type)
+                {
+                    result.type = __Types.From_Type(*pull.type);
+                }
+                result.is_rvalue = true;
+                break;
+            }
+
             case vysionc::AstIds::PROMISE_EXPR:
                 Check_Type(static_cast<const nodes::PromiseExpr&>(expression).type.get(), expression);
                 result.is_rvalue = true;
@@ -1759,7 +1838,7 @@ namespace vysionc
     {
         Expr_Result result;
 
-        if(value.value == "this" || value.value == "base")
+        if(value.value == "this")
         {
             if(__Classes.empty() || In_Static_Context())
             {
@@ -1767,10 +1846,7 @@ namespace vysionc
                       "'" + value.value + "' não pode ser usado fora de método de instância.");
                 return result;
             }
-            if(value.value == "this")
-            {
-                result.type = TypeInfo::Class(__Classes.back());
-            }
+            result.type = TypeInfo::Class(__Classes.back());
             result.is_rvalue = true;
             return result;
         }
@@ -1926,11 +2002,57 @@ namespace vysionc
         {
             Check_Assignable(value.type, target.type, *expression.value, element);
         }
+        else if(expression.op != LexerIds::OP_ASSIGN && target.type.klass != nullptr && expression.value)
+        {
+            if(const Symbol* method = Find_Operator(target.type, expression.op))
+            {
+                Check_Assignable(value.type, Operator_Parameter(*method->Function()), *expression.value, element);
+            }
+            else
+            {
+                Error(DiagnosticKind::INVALID_ASSIGNMENT, expression.target.get(), element,
+                      "O tipo '" + __Types.To_String(target.type) +
+                      "' nao possui overload para a atribuicao composta.");
+            }
+        }
 
         Expr_Result result;
         result.type = target.type;
         result.is_rvalue = true;
         return result;
+    }
+
+    const Symbol* Checker::Find_Operator(const TypeInfo& type, LexerIds op)
+    {
+        if(type.klass == nullptr || type.is_atomic || type.pointers != 0 || type.arrays != 0)
+        {
+            return nullptr;
+        }
+
+        for(const Symbol* candidate : __Resolver.Find_Members(*type.klass, Operator_Method_Name(op)))
+        {
+            const nodes::FuncDecl* declaration = candidate->Function();
+            if(declaration != nullptr && !declaration->is_static && declaration->operator_op == op &&
+               declaration->params.size() == 1)
+            {
+                return candidate;
+            }
+        }
+        return nullptr;
+    }
+
+    TypeInfo Checker::Operator_Parameter(const nodes::FuncDecl& declaration)
+    {
+        return __Types.From_Type(*declaration.params[0]->t);
+    }
+
+    TypeInfo Checker::Operator_Result(const nodes::FuncDecl& declaration)
+    {
+        if(declaration.return_type)
+        {
+            return __Types.From_Type(*declaration.return_type);
+        }
+        return TypeInfo::Primitive(LexerIds::VOID);
     }
 
     Expr_Result Checker::Analyze_Binary(const nodes::Binary& expression)
@@ -1946,6 +2068,20 @@ namespace vysionc
         {
             LexerIds op = (i - 1 < expression.ops.size()) ? expression.ops[i - 1] : LexerIds::UNKNOWN;
             Expr_Result operand = Analyze_Expression(expression.operands[i].get());
+
+            // A binary operator on a class value uses its overload when one is declared.
+            if(expression.operands.size() == 2)
+            {
+                if(const Symbol* method = Find_Operator(accumulated, op))
+                {
+                    const nodes::FuncDecl* declaration = method->Function();
+                    Check_Assignable(operand.type, Operator_Parameter(*declaration), *expression.operands[1],
+                                     "operator");
+                    result.type = Operator_Result(*declaration);
+                    result.is_rvalue = true;
+                    return result;
+                }
+            }
 
             bool valid = true;
             TypeInfo next = __Types.Binary(accumulated, operand.type, op, valid);

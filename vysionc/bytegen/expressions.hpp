@@ -26,6 +26,8 @@ namespace vysionc
             TypeLayout layout;
             bool owned = false;
             bool owns_managed_reference = false;
+            // Register domain: false = integer register holding the bits; true = IEEE 754 operand of a float op.
+            bool ieee = false;
             std::vector<Value> items;
         };
 
@@ -41,6 +43,8 @@ struct InstanceField
     const nodes::FieldDecl* field = nullptr;
     uint32_t offset = 0;
     TypeLayout layout;
+    // Class that declares the field. Base-class fields keep their base as owner.
+    const Symbol* owner = nullptr;
 };
 
 // Computes the field offsets and the total (8-byte aligned) size of a class instance.
@@ -62,6 +66,17 @@ class ExpressionGen
             std::optional<Value> Union_Member(Value union_value, const TypeInfo& member);
             std::optional<Value> Union_Id(Value union_value);
             std::optional<Value> Typeid_Of(const TypeInfo& type);
+            // name.pull<T>(): next value of the current vargs, checked against its type id.
+            std::optional<Value> Pull(const nodes::PullExpr& expr);
+            // Hybrid float policy: moves a value between the integer domain and the IEEE domain (bit-exact).
+            std::optional<Value> To_Ieee(Value value);
+            std::optional<Value> From_Ieee(Value value);
+            // Float arithmetic: operands stay in the IEEE domain; the result is produced there too.
+            std::optional<Value> Float_Compare(LexerIds op, Value left, Value right);
+            std::optional<Value> Float_Apply(LexerIds op, Value left, Value right, const TypeInfo& result_type);
+            std::optional<Value> Float_Literal(const std::string& text);
+            // reinterpret<T>(v): same bits, another type. Both sides must have the same width.
+            std::optional<Value> Reinterpret(Value value, const TypeInfo& target);
 
             std::optional<Value> Immediate(int64_t value, const TypeInfo& type);
             // new Class() for a non-static class: the instance is allocated on the heap.
@@ -75,10 +90,40 @@ class ExpressionGen
             void Release(Value& value);
 
             std::optional<Value> Load_Variable(const std::string& name, const nodes::node& origin);
+            // True when the variable is of a class type that declares an operator member for 'op'.
+            bool Variable_Operator(const std::string& name, LexerIds op, const Symbol** method);
             std::optional<Value> Address_Variable(const std::string& name);
 
             // Stores to a local or global variable. The value is converted in place to the variable's type.
             bool Store_Variable(const std::string& name, Value& value, const nodes::node& origin);
+
+            // Instance-field access plan: the root variable name ("this" for implicit fields) and the chain of fields
+// from that root down to the accessed field. Filled by Plan_Instance_Field, which emits no code.
+struct Field_Path
+{
+    std::string root;
+    std::vector<InstanceField> steps;
+};
+
+// Result of resolving a dotted path such as 'obj::field' or 'this::field' against instance fields.
+            // Not_Applicable is returned before any code is emitted, so callers can fall back to other rules.
+            enum class Member_Lookup
+            {
+                Not_Applicable,
+                Found,
+                Failed
+            };
+
+            // On Found, 'receiver' holds the object that owns the last field and must be passed to Release.
+            Member_Lookup Plan_Instance_Field(const std::vector<std::string>& path, Field_Path& plan);
+            Member_Lookup Resolve_Instance_Field(const std::vector<std::string>& path, const nodes::node& origin,
+                                                 Value& receiver, InstanceField& field);
+            bool Member_Chain(const nodes::Expr& expr, std::vector<std::string>& chain);
+            std::optional<Value> Read_Field(const Value& receiver, const InstanceField& field);
+            // Stores 'value' into the field and transfers its managed reference to the object.
+            bool Write_Field(const Value& receiver, const InstanceField& field, Value& value);
+            std::optional<Value> Member_Assignment(const nodes::AssignmentExpr& expr,
+                                                   const std::vector<std::string>& path);
 
             // True when the expression names a single variable (the target of a mut argument).
             bool Simple_Variable(const nodes::Expr& expr, std::string& name);

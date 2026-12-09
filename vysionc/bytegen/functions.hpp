@@ -5,6 +5,7 @@
 #include <bytegen/allocator.hpp>
 #include <bytegen/context.hpp>
 #include <bytegen/symbol.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,17 @@ namespace vysionc
             uint32_t Generator_Context_Offset() const;
             const TypeLayout& Generator_Yield_Layout() const;
 
+            // vargs parameter of the function: frame slots for the pack pointer, the read cursor and the index.
+            struct VargsSlots
+            {
+                std::string name;
+                uint32_t pack = 0;
+                uint32_t cursor = 0;
+                uint32_t index = 0;
+            };
+            void Set_Vargs(const VargsSlots& slots);
+            const VargsSlots* Vargs() const;
+
             // Class that declares the function. Names are looked up first in its members.
             const Symbol* Owner() const;
             void Set_Owner(const Symbol* owner);
@@ -52,6 +64,7 @@ namespace vysionc
             LabelId __Exit_Label;
             TypeLayout __Return_Layout;
             bool __Is_Async = false;
+            std::optional<VargsSlots> __Vargs;
             bool __Is_Generator = false;
             uint32_t __Generator_Context_Offset = 0;
             TypeLayout __Generator_Yield_Layout;

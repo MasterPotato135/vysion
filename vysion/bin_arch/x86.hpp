@@ -49,6 +49,8 @@ namespace vysionc
                 NotEqual = 5,
                 BelowEqual = 6,
                 Above = 7,
+                Parity = 10,
+                NoParity = 11,
                 Sign = 8,
                 NoSign = 9,
                 Less = 12,
@@ -120,6 +122,18 @@ namespace vysionc
             }
 
             // Raw byte values used to build instructions.
+            // SSE/SSE2 scalar opcodes (two-byte, escape 0F). movq/movd move bits between a GPR and an xmm register.
+            namespace sse
+            {
+                constexpr uint16_t kMoveToXmm = 0x0F6E;     // movd/movq xmm, r/m
+                constexpr uint16_t kMoveFromXmm = 0x0F7E;   // movd/movq r/m, xmm
+                constexpr uint16_t kAdd = 0x0F58;           // addsd/addss
+                constexpr uint16_t kMul = 0x0F59;           // mulsd/mulss
+                constexpr uint16_t kSub = 0x0F5C;           // subsd/subss
+                constexpr uint16_t kDiv = 0x0F5E;           // divsd/divss
+                constexpr uint16_t kUcomi = 0x0F2E;        // ucomisd/ucomiss: sets ZF, PF, CF
+            }
+
             namespace bytes
             {
                 // REX prefix.
@@ -134,6 +148,9 @@ namespace vysionc
                 // Prefixes and escapes.
                 constexpr uint8_t kOperandSizePrefix = 0x66;
                 constexpr uint8_t kTwoByteEscape = 0x0F;
+                // Scalar SSE mandatory prefixes: F2 = double (sd), F3 = float (ss). They precede the REX prefix.
+                constexpr uint8_t kSseDoublePrefix = 0xF2;
+                constexpr uint8_t kSseSinglePrefix = 0xF3;
 
                 // ModRM building blocks.
                 constexpr uint8_t kRegisterDirect = 0xC0;   // mod = 11

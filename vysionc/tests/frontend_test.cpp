@@ -595,6 +595,35 @@ int main(int argc, char** argv)
            Compile("public class Main { public static void main(char[][] a) { } } namespace nome { }", "Main.vy"),
            true);
 
+    // ---- Operator overloads: 'overload OP (ARGS) { BLOCK }' in class members -----------------------
+    Expect("overload with declared return type resolves a + b",
+           Compile("public class Main { public int overload +(Main o) { return 7; } public static void main(char[][] argv) { Main a = new Main(); Main b = new Main(); int r = a + b; } }", "Main.vy"),
+           true);
+    Expect("overload with fields in its body",
+           Compile("public class Main { private int x = 0; public Main(int v) { x = v; } public int overload +(Main other) { return x + other.x; } public static void main(char[][] argv) { Main a = new Main(1); Main b = new Main(2); int r = a + b; } }", "Main.vy"),
+           true);
+    Expect("compound overload resolves a += b",
+           Compile("public class Main { public overload +=(Main v) { } public static void main(char[][] argv) { Main a = new Main(); Main b = new Main(); a += b; } }", "Main.vy"),
+           true);
+    Expect("binary operator without overload on class -> type-mismatch",
+           Compile("public class Main { public static void main(char[][] argv) { Main a = new Main(); Main b = new Main(); int r = a + b; } }", "Main.vy"),
+           false, "type-mismatch");
+    Expect("overload operand of wrong type -> type-mismatch",
+           Compile("public class Main { public int overload +(Main o) { return 7; } public static void main(char[][] argv) { Main a = new Main(); int r = a + 5; } }", "Main.vy"),
+           false, "type-mismatch");
+    Expect("overload with two parameters -> invalid-arguments",
+           Compile("public class Main { public int overload +(Main o, Main p) { return 7; } public static void main(char[][] argv) { } }", "Main.vy"),
+           false, "invalid-arguments");
+    Expect("static overload -> invalid-modifier",
+           Compile("public class Main { public static int overload +(Main o) { return 7; } public static void main(char[][] argv) { } }", "Main.vy"),
+           false, "invalid-modifier");
+    Expect("overload without return type returning a value -> invalid-return",
+           Compile("public class Main { public overload +(Main o) { return 7; } public static void main(char[][] argv) { } }", "Main.vy"),
+           false, "invalid-return");
+    Expect("compound assignment on class without overload -> invalid-assignment",
+           Compile("public class Main { public static void main(char[][] argv) { Main a = new Main(); Main b = new Main(); a += b; } }", "Main.vy"),
+           false, "invalid-assignment");
+
     std::cout << (failures == 0 ? "ALL OK" : "FAILURES") << "\n";
     return failures == 0 ? 0 : 1;
 }

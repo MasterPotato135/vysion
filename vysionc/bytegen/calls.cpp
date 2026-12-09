@@ -62,7 +62,9 @@ namespace vysionc
                 ctx.Error("alvo de chamada não é uma função: " + target.name);
                 return std::nullopt;
             }
-            if (args.size() > declaration->params.size())
+            const bool open_ended = !declaration->params.empty() && declaration->params.back() &&
+                                    declaration->params.back()->is_varg;
+            if (!open_ended && args.size() > declaration->params.size())
             {
                 ctx.Error("há mais argumentos do que parâmetros em " + target.name);
                 return std::nullopt;
@@ -86,6 +88,10 @@ namespace vysionc
                     return std::nullopt;
                 }
                 return Call_Generator_Function(target, *declaration, args);
+            }
+            if (!declaration->params.empty() && declaration->params.back() && declaration->params.back()->is_varg)
+            {
+                return Call_Varargs(target, *declaration, args);
             }
             if (declaration->is_async)
             {
@@ -783,6 +789,142 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                 emitter.Emit(opcodes::pop, {Operand::Register(*it)});
             }
             return value;
+        }
+    }
+}
+
+namespace vysionc
+{
+    namespace bytegen
+    {
+        // Heap block of a vargs call: [count (8)][(type id (8), value (8)) x count]. Values are kept as 8-byte words.
+        // The block is allocated first, because the count is known from the call; each extra argument is
+        // written into it as soon as it is evaluated, so only a few temporaries are alive at any time.
+        std::optional<Value> CallGen::Pack_Varargs(const std::vector<const nodes::Expr*>& extras)
+        {
+            const uint64_t count = extras.size();
+            std::optional<Reg> block = __Fn.Temps().Acquire(8, false);
+            if (!block)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::obj_new, {Operand::Register(*block), Operand::Immediate(static_cast<int64_t>(8 + 16 * count))});
+
+            std::optional<Value> size = __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                             Primitive_Layout(LexerIds::ULONG));
+            if (!size)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::movi, {Operand::Register(size->reg), Operand::Immediate(static_cast<int64_t>(count))});
+            __Fn.Emit().Emit(opcodes::setfield, {Operand::Register(*block), Operand::Word(0), Operand::Register(size->reg)});
+            __Expr.Release(*size);
+
+            for (size_t i = 0; i < extras.size(); ++i)
+            {
+                std::optional<Value> value = __Expr.Generate(*extras[i]);
+                if (!value)
+                {
+                    return std::nullopt;
+                }
+                std::optional<Value> tag = __Expr.Typeid_Of(value->type);
+                if (!tag)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::setfield, {Operand::Register(*block),
+                                                     Operand::Word(static_cast<uint32_t>(8 + 16 * i)),
+                                                     Operand::Register(tag->reg)});
+                __Expr.Release(*tag);
+
+                std::optional<Value> payload = __Expr.Convert(*value, Primitive_Layout(LexerIds::LONG));
+                if (!payload)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::setfield, {Operand::Register(*block),
+                                                     Operand::Word(static_cast<uint32_t>(16 + 16 * i)),
+                                                     Operand::Register(payload->reg)});
+                __Expr.Release(*payload);
+            }
+
+            Value result;
+            result.reg = *block;
+            result.type = TypeInfo::Primitive(LexerIds::ULONG);
+            result.layout = Pointer_Layout();
+            result.owned = true;
+            result.owns_managed_reference = true;
+            return result;
+        }
+
+        // Arguments are pushed as soon as they are evaluated, so no fixed argument stays in a register while the
+        // rest of the call is generated. Live temporaries of the enclosing expression are saved first.
+        std::optional<Value> CallGen::Call_Varargs(const Symbol& target, const nodes::FuncDecl& declaration,
+                                                   const std::vector<const nodes::Expr*>& args)
+        {
+            Context& ctx = __Fn.Ctx();
+            const size_t fixed = declaration.params.size() - 1;
+            if (args.size() < fixed)
+            {
+                ctx.Error("argumentos ausentes para os parâmetros fixos de " + target.name);
+                return std::nullopt;
+            }
+
+            std::vector<Reg> saved = Save_Temporaries({});
+            size_t pushed = 0;
+            for (size_t i = 0; i < fixed; ++i)
+            {
+                const nodes::item& parameter = *declaration.params[i];
+                TypeInfo type = parameter.t ? ctx.types.From_Type(*parameter.t) : TypeInfo();
+                std::optional<Value> value = __Expr.Generate(*args[i]);
+                if (!value)
+                {
+                    return std::nullopt;
+                }
+                std::optional<Value> converted = __Expr.Convert(*value, Layout_Of(type));
+                if (!converted)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::push, {Operand::Register(converted->reg)});
+                __Expr.Release(*converted);
+                ++pushed;
+            }
+
+            std::vector<const nodes::Expr*> extra_args(args.begin() + static_cast<std::ptrdiff_t>(fixed), args.end());
+            std::optional<Value> pack = Pack_Varargs(extra_args);
+            if (!pack)
+            {
+                return std::nullopt;
+            }
+            // The block must outlive the call: keep it in the frame so it can be released after the call.
+            uint32_t pack_slot = __Fn.Frame().Allocate(8, 8);
+            __Fn.Emit().Emit(opcodes::storelocal, {Operand::Word(pack_slot), Operand::Register(pack->reg)});
+            __Fn.Emit().Emit(opcodes::push, {Operand::Register(pack->reg)});
+            ++pushed;
+            __Expr.Release(*pack);
+            __Fn.Temps().Release_All();
+
+            __Fn.Emit().Emit(opcodes::call, {Operand::Label(ctx.Function_Label(target))});
+
+            std::optional<Value> box = __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                            Primitive_Layout(LexerIds::ULONG));
+            if (!box)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::loadlocal, {Operand::Register(box->reg), Operand::Word(pack_slot)});
+            __Fn.Emit().Emit(opcodes::managed_release, {Operand::Register(box->reg)});
+            __Expr.Release(*box);
+
+            __Fn.Emit().Emit(opcodes::stackfree, {Operand::Word(static_cast<uint32_t>(pushed * kSlotBytes))});
+
+            TypeInfo return_type = TypeInfo::Primitive(LexerIds::VOID);
+            if (declaration.return_type)
+            {
+                return_type = ctx.types.From_Type(*declaration.return_type);
+            }
+            return Collect_Result(Layout_Of(return_type), return_type, saved, Column::Main);
         }
     }
 }

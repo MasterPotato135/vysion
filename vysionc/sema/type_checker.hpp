@@ -89,6 +89,8 @@ namespace vysionc
     };
 
     const char* Operator_Name(LexerIds op);
+    // Name of the class member that implements an operator, e.g. "operator+" or "operator+=".
+    std::string Operator_Method_Name(LexerIds op);
 
     // True for a value of a union type (not a pointer, reference or array of one).
     bool Is_Union_Type(const TypeInfo& type);

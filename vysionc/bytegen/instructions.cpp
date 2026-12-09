@@ -54,7 +54,8 @@ namespace vysionc
                 // Registers and comparisons
                 set({opcodes::mov, opcodes::swap, opcodes::copy, opcodes::cmpx, opcodes::cmpeq,
                      opcodes::cmpne, opcodes::cmplt, opcodes::cmple, opcodes::cmpgt, opcodes::cmpge,
-                     opcodes::fncompare, opcodes::fcmp}, {R, R});
+                     opcodes::fncompare}, {R, R});
+                set({opcodes::fcmp}, {R, R, R, W});
                 set({opcodes::movi}, {R, I});
                 set({opcodes::cmpix}, {R, I, I});
                 set({opcodes::clr, opcodes::test}, {R});

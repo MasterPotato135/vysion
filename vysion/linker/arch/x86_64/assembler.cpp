@@ -376,3 +376,59 @@ namespace vysionc
         }
     }
 }
+
+namespace vysionc
+{
+    namespace linker
+    {
+        namespace x64
+        {
+            void Assembler::Sse_Rr(uint8_t prefix, bool rex_w, uint16_t opcode, uint8_t reg, uint8_t rm)
+            {
+                if (prefix != 0)
+                {
+                    Byte(prefix);
+                }
+                uint8_t rex = bytes::kRexBase;
+                if (rex_w)
+                {
+                    rex |= bytes::kRexW;
+                }
+                if (reg & bytes::kExtendedRegisterBit)
+                {
+                    rex |= bytes::kRexR;
+                }
+                if (rm & bytes::kExtendedRegisterBit)
+                {
+                    rex |= bytes::kRexB;
+                }
+                if (rex != bytes::kRexBase)
+                {
+                    Byte(rex);
+                }
+                Opcode(opcode);
+                Byte(static_cast<uint8_t>(bytes::kRegisterDirect | ((reg & 7) << 3) | (rm & 7)));
+            }
+
+            void Assembler::Sse_Move_To(uint8_t xmm, Gpr src, uint32_t size)
+            {
+                Sse_Rr(bytes::kOperandSizePrefix, size == 8, sse::kMoveToXmm, xmm, static_cast<uint8_t>(src));
+            }
+
+            void Assembler::Sse_Move_From(Gpr dst, uint8_t xmm, uint32_t size)
+            {
+                Sse_Rr(bytes::kOperandSizePrefix, size == 8, sse::kMoveFromXmm, xmm, static_cast<uint8_t>(dst));
+            }
+
+            void Assembler::Sse_Arith(uint16_t opcode, uint8_t prefix, uint8_t dst, uint8_t src)
+            {
+                Sse_Rr(prefix, false, opcode, dst, src);
+            }
+
+            void Assembler::Sse_Compare(uint8_t prefix, uint8_t a, uint8_t b)
+            {
+                Sse_Rr(prefix, false, sse::kUcomi, a, b);
+            }
+        }
+    }
+}

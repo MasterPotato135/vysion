@@ -62,6 +62,8 @@ namespace vysionc
                 bool Emit_Syscall(opcodes op);
                 bool Emit_Import_Call(opcodes op);
                 bool Emit_Object_New(uint32_t index, const std::vector<DecodedOperand>& operands);
+                void Emit_Float_Arith(bytegen::Reg dst, bytegen::Reg src, uint16_t opcode);
+                void Emit_Float_Compare(bytegen::Reg dst, bytegen::Reg a, bytegen::Reg b, FloatCompare cond);
                 bool Emit_Task_Create(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Generator_Create(uint32_t index, const std::vector<DecodedOperand>& operands);
                 bool Emit_Generator_Next(uint32_t index, const std::vector<DecodedOperand>& operands);

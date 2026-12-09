@@ -104,6 +104,8 @@ namespace vysionc
             bool is_async = false;
             bool is_sync = false;
             bool is_yield = false;
+            // Operator implemented by this member (overload OP), or UNKNOWN for ordinary functions.
+            LexerIds operator_op = LexerIds::UNKNOWN;
             std::unique_ptr<Type> return_type;
             std::vector<std::unique_ptr<item>> params;
             std::unique_ptr<Block> body;
@@ -255,6 +257,16 @@ namespace vysionc
             ~UnionidExpr();
 
             std::unique_ptr<Expr> operand;
+        };
+
+        // name.pull<T>(): reads the next value of a vargs parameter as T.
+        struct PullExpr : Expr
+        {
+            PullExpr();
+            ~PullExpr();
+
+            std::string target = "";
+            std::unique_ptr<Type> type;
         };
 
         struct SizeofExpr : Expr

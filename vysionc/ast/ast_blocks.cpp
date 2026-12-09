@@ -97,6 +97,7 @@ namespace vysionc
             &Ast_func::Transform_EnumDecl,
             &Ast_func::Transform_PropertyDecl,
             &Ast_func::Transform_FieldDecl,
+            &Ast_func::Transform_FunctionOverload,
             &Ast_func::Transform_FuncDecl
         };
 

@@ -92,7 +92,6 @@ namespace vysionc
         // Object-oriented features
         NEW,
         THIS,
-        BASE,
         TYPEID,
 
         // Control flow
@@ -115,6 +114,7 @@ namespace vysionc
         NULLPTR_T,
         ROOT_CAST,
         LOSS_CAST,
+        REINTERPRET,
         CAST,
         UNIONID,
 

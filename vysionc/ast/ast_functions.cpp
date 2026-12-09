@@ -204,12 +204,39 @@ namespace vysionc
 
     std::unique_ptr<nodes::node> Ast_func::Transform_FunctionOverload()
     {
+        //[TYPE] overload OP (ARGS) { BLOCK }
+        //^
+        // Lowered to a FuncDecl named "operator<OP>" with operator_op set, so member lookup,
+        // overload selection and calls reuse the ordinary method machinery.
         int start = __Cursor;
+
+        // 'static' is parsed so that sema can reject it with a precise diagnostic.
+        bool is_static = false;
+        if(Check_Token(LexerIds::STATIC))
+        {
+            Advance_Token();
+            is_static = true;
+        }
+
+        std::unique_ptr<nodes::Type> return_type;
+        if(!Check_Token(LexerIds::OVERLOAD))
+        {
+            return_type = Node_Cast<nodes::Type>(Transform_Type());
+            if(!return_type)
+            {
+                __Cursor = start;
+                return nullptr;
+            }
+        }
+
         if(!Match_Token(LexerIds::OVERLOAD))
         {
+            __Cursor = start;
             return nullptr;
         }
 
+        // The operator token is the current token here; read its spelling before consuming it.
+        std::string lexeme = Current_Token().lex;
         auto op = Node_Cast<nodes::OperatorOverload>(Transform_OperatorOverload());
         auto args = Node_Cast<nodes::FunctionArgs>(Transform_FunctionArgs());
         auto body = Node_Cast<nodes::FunctionBody>(Transform_FunctionBody());
@@ -219,12 +246,15 @@ namespace vysionc
             return nullptr;
         }
 
-        auto overload = std::make_unique<nodes::FunctionOverload>();
-        overload->id = vysionc::AstIds::FUNCTION_OVERLOAD;
-        overload->op = op->op;
-        overload->params = std::move(args->params);
-        overload->body = std::move(body->body);
-        return overload;
+        auto func = std::make_unique<nodes::FuncDecl>();
+        func->id = vysionc::AstIds::FUNC_DECL;
+        func->name = "operator" + lexeme;
+        func->is_static = is_static;
+        func->operator_op = op->op;
+        func->return_type = std::move(return_type);
+        func->params = std::move(args->params);
+        func->body = std::move(body->body);
+        return func;
     }
 
     std::unique_ptr<nodes::node> Ast_func::Transform_ConversionDecl()

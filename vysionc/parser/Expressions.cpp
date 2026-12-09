@@ -118,10 +118,10 @@ namespace vysionc
 
     bool ParserDecls::ValueExpr(const Tokens& T, int cursor, int& endptr)
     {
-        //literal | name | this | base
+        //literal | name | this
         //^
         if(ParserExpressions::IsLiteral(T, cursor) || ParserExpressions::IsName(T, cursor) ||
-           ParserStatement::Is(T, cursor, LexerIds::THIS) || ParserStatement::Is(T, cursor, LexerIds::BASE))
+           ParserStatement::Is(T, cursor, LexerIds::THIS))
         {
             endptr = cursor;
             return true;
