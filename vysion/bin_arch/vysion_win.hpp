@@ -35,6 +35,8 @@ namespace vysionc
             namespace file_characteristics
             {
                 constexpr uint16_t kExecutable = 0x0002 | 0x0020;   // executable image, large address aware
+                constexpr uint16_t kRelocsStripped = 0x0001;
+                constexpr uint16_t kDll = 0x2000;
             }
 
             namespace subsystem
@@ -49,6 +51,7 @@ namespace vysionc
 
             namespace directory
             {
+                constexpr uint32_t kExport = 0;
                 constexpr uint32_t kImport = 1;
                 constexpr uint32_t kIat = 12;
             }
@@ -80,6 +83,7 @@ namespace vysionc
                 constexpr uint32_t kSectionAlignment = 0x1000;
                 constexpr uint32_t kFileAlignment = 0x200;
                 constexpr uint64_t kImageBase = 0x140000000ull;
+                constexpr uint64_t kDllImageBase = 0x180000000ull;
                 constexpr uint32_t kImportDescriptorSize = 20;
                 constexpr uint32_t kThunkSize = 8;                 // PE32+ entries are 64 bits
             }

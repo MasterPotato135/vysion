@@ -11,10 +11,12 @@
 #include <sema/sema.hpp>
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -43,18 +45,6 @@ namespace
         return true;
     }
 
-    // Output path: same folder and base name as the source, with the extension replaced by .vys.
-    std::string Output_Path(const std::string& input)
-    {
-        std::size_t slash = input.find_last_of("/\\");
-        std::size_t dot = input.find_last_of('.');
-        if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
-        {
-            return input + ".vys";
-        }
-        return input.substr(0, dot) + ".vys";
-    }
-
     // File name without its folder, used in diagnostic messages.
     std::string Display_Name(const std::string& input)
     {
@@ -62,36 +52,140 @@ namespace
         return slash == std::string::npos ? input : input.substr(slash + 1);
     }
 
-    int Build(const std::string& input)
+    void Collect_Imports(const vysionc::nodes::node& node, std::vector<std::string>& out)
     {
-        std::string source;
-        if (!Read_File(input, source))
+        if(node.id == vysionc::vysionc::AstIds::IMPORT_DECL)
         {
-            std::fprintf(stderr, "vysionc: erro: não foi possível ler '%s'\n", input.c_str());
-            return 1;
+            const auto& import = static_cast<const vysionc::nodes::ImportDecl&>(node);
+            if(import.path)
+            {
+                std::string name;
+                for(const std::string& part : import.path->Names)
+                {
+                    if(!name.empty()) name += '.';
+                    name += part;
+                }
+                if(!name.empty()) out.push_back(std::move(name));
+            }
+            return;
         }
-        const std::string name = Display_Name(input);
+        if(node.id == vysionc::vysionc::AstIds::NAMESPACE_DECL)
+        {
+            const auto& ns = static_cast<const vysionc::nodes::NamespaceDecl&>(node);
+            for(const auto& child : ns.declarations)
+                if(child) Collect_Imports(*child, out);
+        }
+    }
 
-        // 1) Preprocessing: strip comments.
+    bool Contains_Module_Decl(const vysionc::nodes::node& node)
+    {
+        if(node.id == vysionc::vysionc::AstIds::MODULE_DECL) return true;
+        if(node.id == vysionc::vysionc::AstIds::NAMESPACE_DECL)
+        {
+            const auto& ns = static_cast<const vysionc::nodes::NamespaceDecl&>(node);
+            for(const auto& child : ns.declarations)
+                if(child && Contains_Module_Decl(*child)) return true;
+        }
+        return false;
+    }
+
+    std::filesystem::path Resolve_Import_Path(const std::filesystem::path& root,
+                                               const std::filesystem::path& importer,
+                                               const std::string& package)
+    {
+        std::string relative = package;
+        for(char& c : relative) if(c == '.') c = std::filesystem::path::preferred_separator;
+        const std::filesystem::path base = root / relative;
+        std::vector<std::filesystem::path> candidates;
+        if(!importer.extension().empty()) candidates.emplace_back(base.string() + importer.extension().string());
+        candidates.emplace_back(base.string() + ".vy");
+        candidates.emplace_back(base.string() + ".vys");
+        for(const auto& candidate : candidates)
+        {
+            std::error_code ec;
+            if(std::filesystem::is_regular_file(candidate, ec)) return candidate;
+        }
+        return {};
+    }
+
+    bool Load_Project_File(const std::filesystem::path& path, const std::filesystem::path& project_root,
+                           std::unordered_set<std::string>& active, std::unordered_set<std::string>& loaded,
+                           std::vector<std::unique_ptr<vysionc::nodes::node>>& declarations)
+    {
+        std::error_code ec;
+        std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
+        if(ec) canonical = std::filesystem::absolute(path, ec).lexically_normal();
+        const std::string key = canonical.string();
+        if(active.count(key))
+        {
+            std::fprintf(stderr, "vysionc: erro: dependência circular ao importar '%s'\n", key.c_str());
+            return false;
+        }
+        if(loaded.count(key)) return true;
+
+        std::string source;
+        if(!Read_File(key, source))
+        {
+            std::fprintf(stderr, "vysionc: erro: não foi possível ler '%s'\n", key.c_str());
+            return false;
+        }
         vysionc::preprocessor pre(source);
         const std::string clean = pre.remove_comments();
-
-        // 2) Lexing and parsing.
         vysionc::tokenizer lexer;
         vysionc::Tokens tokens = lexer(clean);
         vysionc::Ast ast(tokens);
-        std::unique_ptr<vysionc::nodes::node> root = ast.program();
-        if (!root)
+        auto root = ast.program();
+        if(!root)
         {
-            std::fprintf(stderr, "%s: erro: código com erro de sintaxe\n", name.c_str());
-            return 1;
+            std::fprintf(stderr, "%s: erro: código com erro de sintaxe\n", key.c_str());
+            return false;
         }
         auto& program = static_cast<vysionc::nodes::Program&>(*root);
+        active.insert(key);
+        std::vector<std::string> imports;
+        for(const auto& declaration : program.declarations)
+            if(declaration) Collect_Imports(*declaration, imports);
+        for(const std::string& package : imports)
+        {
+            std::filesystem::path imported = Resolve_Import_Path(project_root, canonical, package);
+            if(imported.empty())
+            {
+                std::fprintf(stderr, "%s: erro: package '%s' não encontrado sob '%s'\n", key.c_str(),
+                             package.c_str(), project_root.string().c_str());
+                active.erase(key);
+                return false;
+            }
+            if(!Load_Project_File(imported, project_root, active, loaded, declarations))
+            {
+                active.erase(key);
+                return false;
+            }
+        }
+        for(auto& declaration : program.declarations) declarations.push_back(std::move(declaration));
+        active.erase(key);
+        loaded.insert(key);
+        return true;
+    }
+
+    int Build(const std::string& input)
+    {
+        const std::string name = Display_Name(input);
+        const std::filesystem::path input_path = std::filesystem::absolute(input).lexically_normal();
+        std::unordered_set<std::string> active;
+        std::unordered_set<std::string> loaded;
+        vysionc::nodes::Program program;
+        if(!Load_Project_File(input_path, input_path.parent_path(), active, loaded, program.declarations))
+        {
+            return 1;
+        }
+        bool module_mode = false;
+        for(const auto& declaration : program.declarations)
+            if(declaration && Contains_Module_Decl(*declaration)) module_mode = true;
 
         // 3) Semantic analysis (class name, entry point, types, identifiers).
         vysionc::Sema sema;
-        sema.Set_Require_Entry_Point(true);
-        const bool semantic_ok = sema.Analyze(program.declarations, input);
+        sema.Set_Require_Entry_Point(!module_mode);
+        const bool semantic_ok = sema.Analyze(program.declarations, input, loaded.size() > 1 || module_mode);
         for (const vysionc::Diagnostic& d : sema.Get_Diagnostics().Filter(vysionc::Severity::Error))
         {
             if (d.location.line > 0)
@@ -111,7 +205,9 @@ namespace
         }
 
         // 4) Bytecode generation.
-        vysionc::bytegen::ByteGen generator(sema.Get_Resolver());
+        vysionc::bytegen::ByteGen generator(
+            sema.Get_Resolver(), module_mode ? vysionc::bytegen::NameMangler::Mode::KeepNames
+                                             : vysionc::bytegen::NameMangler::Mode::Mangled);
         if (!generator.Generate(program))
         {
             for (const auto& d : generator.Diagnostics().All())
@@ -125,7 +221,9 @@ namespace
         }
 
         // 5) Write the .vys container.
-        const std::string output = Output_Path(input);
+        std::filesystem::path output_file(input);
+        output_file.replace_extension(module_mode ? ".vms" : ".vys");
+        const std::string output = output_file.string();
         std::ofstream out(output, std::ios::binary);
         if (!out)
         {

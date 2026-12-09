@@ -21,6 +21,8 @@ namespace vysionc
         bool is_const = false;
         bool is_null = false;
         bool is_unknown = true;
+        bool is_module = false;
+        const Symbol* module_api = nullptr;
 
         // promise<T>: the awaited type T is kept in 'promised'.
         bool is_promise = false;

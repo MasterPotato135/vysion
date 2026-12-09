@@ -838,6 +838,9 @@ enum class opcodes : uint16_t
     managed_retain,
     managed_release,
     obj_new,
+    module_load,
+    module_has,
+    module_getproc,
 
     opcode_count,
 };

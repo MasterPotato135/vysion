@@ -21,6 +21,23 @@ namespace vysionc
             {
                 ok = false;
             }
+            for(const Context::PendingExport& exported : __Context.exports)
+            {
+                uint32_t offset = exported.section == SectionKind::Code
+                                      ? __Context.labels.Offset_Of(exported.label)
+                                      : exported.offset;
+                if(exported.section == SectionKind::Code && !__Context.labels.Is_Bound(exported.label))
+                {
+                    __Context.Error("rótulo de exportação não ligado: " + exported.name);
+                    ok = false;
+                    continue;
+                }
+                std::vector<uint8_t> bytes(4);
+                for(uint32_t i = 0; i < 4; ++i)
+                    bytes[i] = static_cast<uint8_t>((offset >> (i * 8)) & 0xFF);
+                const std::string kind = exported.section == SectionKind::Code ? "export:code:" : "export:data:";
+                __Context.image.Get(SectionKind::Info).Append_Element(bytes, kind + exported.name);
+            }
             if (!ok || __Context.diagnostics.Has_Errors())
             {
                 return false;

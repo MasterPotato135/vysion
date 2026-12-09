@@ -52,6 +52,7 @@ namespace vysionc
 
                 // call qword [rip + target]
                 void Call_Rip(const Reference& target);
+                void Call_Register(Gpr target);
 
                 void Call(uint32_t label, uint32_t owner);
                 void Jump(uint32_t label, uint32_t owner, bool near);

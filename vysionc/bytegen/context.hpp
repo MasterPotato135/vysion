@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace vysionc
 {
@@ -47,6 +48,17 @@ namespace vysionc
                 uint32_t operations = 0;
             };
             FloatStats float_stats;
+
+            struct PendingExport
+            {
+                std::string name;
+                SectionKind section = SectionKind::Code;
+                LabelId label = kInvalidLabel;
+                uint32_t offset = 0;
+            };
+            std::vector<PendingExport> exports;
+            bool Add_Function_Export(const std::string& name, LabelId label);
+            bool Add_Data_Export(const std::string& name, uint32_t offset);
 
             // Label of a function, created on first reference (supports forward calls).
             LabelId Function_Label(const Symbol& function);

@@ -101,6 +101,7 @@ namespace vysionc
             case vysionc::AstIds::UNION_DECL:
             case vysionc::AstIds::INTERFACE_DECL:
             case vysionc::AstIds::IMPORT_DECL:
+            case vysionc::AstIds::MODULE_DECL:
             case vysionc::AstIds::TYPEDEF_DECL:
             case vysionc::AstIds::UNIQUE_DECL:
                 return true;

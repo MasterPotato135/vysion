@@ -24,7 +24,8 @@ namespace vysionc
 
         // Uma classe por arquivo e nome da classe igual ao do arquivo.
         // Com source_name vazio, somente a contagem de classes é verificada.
-        static void Check_File(const Program& program, const std::string& source_name, Diagnostics& diagnostics);
+        static void Check_File(const Program& program, const std::string& source_name, Diagnostics& diagnostics,
+                               bool project_mode = false);
 
         // Valida o Entry Point. Quando `required` é false (módulo/biblioteca), a ausência não é erro,
         // mas um main() declarado numa classe pública continua sendo validado.

@@ -586,6 +586,13 @@ namespace vysionc
             std::unique_ptr<Expr> path;
         };
 
+        struct RequireExpr : Expr
+        {
+            RequireExpr();
+            ~RequireExpr();
+            std::unique_ptr<Expr> path;
+        };
+
         struct ConstructorDecl : node
         {
             ConstructorDecl();

@@ -56,6 +56,15 @@ namespace vysionc
                         out = SystemCall{"msvcrt.dll", "_write", 3};
                         return true;
 
+                    case opcodes::module_load:
+                        out = SystemCall{"kernel32.dll", "LoadLibraryA", 1};
+                        return true;
+
+                    case opcodes::module_has:
+                    case opcodes::module_getproc:
+                        out = SystemCall{"kernel32.dll", "GetProcAddress", 2};
+                        return true;
+
                     default:
                         return false;
                 }

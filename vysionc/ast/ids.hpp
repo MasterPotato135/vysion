@@ -22,6 +22,7 @@ namespace vysionc
         TEMPLATE_DECL,
         IMPORT_DECL,
         REQUIRE_DECL,
+        REQUIRE_EXPR,
         MODULE_DECL,
 
         // Class bodies and members

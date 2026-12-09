@@ -336,6 +336,46 @@ namespace vysionc
 
         std::optional<Value> ExpressionGen::Generate(const nodes::Expr& expr)
         {
+            if (const auto* required = dynamic_cast<const nodes::RequireExpr*>(&expr))
+            {
+                if (!required->path)
+                {
+                    __Fn.Ctx().Error("require sem caminho");
+                    return std::nullopt;
+                }
+                std::optional<Value> path;
+                if (const auto* name = dynamic_cast<const nodes::ValueExpr*>(required->path.get()))
+                {
+                    if (LocalVariable* local = __Fn.Locals().Find(name->value);
+                        local && local->type.is_const && !local->constant_string_literal.empty())
+                    {
+                        std::string path_text = local->constant_string_literal;
+                        const std::size_t end = path_text.size() >= 2 && path_text.back() == '"'
+                                                    ? path_text.size() - 1 : path_text.size();
+                        if (end >= 4 && path_text[end - 4] == '.' &&
+                            (path_text.compare(end - 3, 3, "vms") == 0 || path_text.compare(end - 3, 3, "vsm") == 0))
+                            path_text.replace(end - 3, 3, "dll");
+                        path = String_Literal(path_text);
+                    }
+                }
+                if (!path) path = Generate(*required->path);
+                if (!path) return std::nullopt;
+                TypeInfo module_type;
+                module_type.base = LexerIds::VOID;
+                module_type.is_unknown = false;
+                module_type.is_module = true;
+                std::optional<Value> module = Acquire_Value(module_type, Pointer_Layout());
+                if (!module)
+                {
+                    Release(*path);
+                    __Fn.Ctx().Error("sem registrador para require(path)");
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::module_load,
+                                 {Operand::Register(module->reg), Operand::Register(path->reg)});
+                Release(*path);
+                return module;
+            }
             if (const auto* literal = dynamic_cast<const nodes::ValueExpr*>(&expr))
             {
                 return Literal(*literal);
@@ -2089,6 +2129,96 @@ namespace vysionc
             {
                 __Fn.Ctx().Error("encadeamento de chamadas ainda não suportado");
                 return std::nullopt;
+            }
+
+            if (path.size() == 2 && call->args.size() <= 1)
+            {
+                std::optional<Value> module = Load_Variable(path[0], expr);
+                if (module && module->type.is_module)
+                {
+                    if (path[1] == "has")
+                    {
+                        if (call->args.size() != 1)
+                        {
+                            __Fn.Ctx().Error("module_t.has exige um nome de símbolo");
+                            Release(*module);
+                            return std::nullopt;
+                        }
+                        std::optional<Value> name = Generate(*call->args[0]);
+                        std::optional<Value> found = Acquire_Value(TypeInfo::Primitive(LexerIds::BOOLEAN),
+                                                                  Primitive_Layout(LexerIds::BOOLEAN));
+                        if (!name || !found)
+                        {
+                            if (name) Release(*name);
+                            if (found) Release(*found);
+                            Release(*module);
+                            return std::nullopt;
+                        }
+                        __Fn.Emit().Emit(opcodes::module_has,
+                                         {Operand::Register(found->reg), Operand::Register(module->reg),
+                                          Operand::Register(name->reg)});
+                        Release(*name);
+                        Release(*module);
+                        return found;
+                    }
+                    if (!call->args.empty())
+                    {
+                        __Fn.Ctx().Error("chamadas module_t com argumentos ainda não são suportadas");
+                        Release(*module);
+                        return std::nullopt;
+                    }
+                    std::string encoded_name = "\"" + path[1] + "\"";
+                    std::optional<Value> name = String_Literal(encoded_name);
+                    TypeInfo return_type = TypeInfo::Primitive(LexerIds::VOID);
+                    if (module->type.module_api)
+                    {
+                        for (Symbol* candidate : __Fn.Ctx().resolver.Find_Members(*module->type.module_api, path[1]))
+                            if (candidate->Is_Function() && candidate->is_static && candidate->Function())
+                            {
+                                const nodes::FuncDecl* function = candidate->Function();
+                                if (function->return_type)
+                                    return_type = __Fn.Ctx().types.From_Type(*function->return_type);
+                                break;
+                            }
+                    }
+                    TypeInfo ptr_type = TypeInfo::Primitive(LexerIds::VOID);
+                    ptr_type.pointers = 1;
+                    std::optional<Value> target = Acquire_Value(ptr_type, Pointer_Layout());
+                    if (!name || !target)
+                    {
+                        if (name) Release(*name);
+                        if (target) Release(*target);
+                        Release(*module);
+                        return std::nullopt;
+                    }
+                    __Fn.Emit().Emit(opcodes::module_getproc,
+                                     {Operand::Register(target->reg), Operand::Register(module->reg),
+                                      Operand::Register(name->reg)});
+                    Release(*name);
+                    Release(*module);
+                    __Fn.Emit().Emit(opcodes::callr, {Operand::Register(target->reg)});
+                    Release(*target);
+                    if (return_type.Is_Void())
+                    {
+                        Value none;
+                        none.type = return_type;
+                        none.layout = Primitive_Layout(LexerIds::VOID);
+                        return none;
+                    }
+                    TypeLayout result_layout = Layout_Of(return_type);
+                    std::optional<Value> result = Acquire_Value(return_type, result_layout);
+                    if (!result) return std::nullopt;
+                    __Fn.Emit().Emit(opcodes::mov,
+                                     {Operand::Register(result->reg),
+                                      Operand::Register(Register_For_Layout(result_layout, Column::Main))});
+                    if (Is_Managed_Char_Array(return_type))
+                    {
+                        __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(result->reg)});
+                        result->owns_managed_reference = true;
+                    }
+                    return result;
+                }
+                if (module) Release(*module);
             }
 
             // obj.__id() on a local or 'this': reads the type id from the object header (offset 0).

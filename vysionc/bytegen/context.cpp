@@ -1,4 +1,5 @@
 #include <bytegen/context.hpp>
+#include <algorithm>
 
 namespace vysionc
 {
@@ -43,6 +44,28 @@ namespace vysionc
                 info.label = labels.Create(info.mangled);
             }
             return info.label;
+        }
+
+        bool Context::Add_Function_Export(const std::string& name, LabelId label)
+        {
+            if(std::any_of(exports.begin(), exports.end(), [&](const PendingExport& item) { return item.name == name; }))
+            {
+                Error("símbolo exportado duplicado: " + name);
+                return false;
+            }
+            exports.push_back(PendingExport{name, SectionKind::Code, label, 0});
+            return true;
+        }
+
+        bool Context::Add_Data_Export(const std::string& name, uint32_t offset)
+        {
+            if(std::any_of(exports.begin(), exports.end(), [&](const PendingExport& item) { return item.name == name; }))
+            {
+                Error("símbolo exportado duplicado: " + name);
+                return false;
+            }
+            exports.push_back(PendingExport{name, SectionKind::Data, kInvalidLabel, offset});
+            return true;
         }
 
         uint32_t Context::Type_Id(const TypeInfo& type)

@@ -240,6 +240,14 @@ namespace vysionc
                 Dword(0);
             }
 
+            void Assembler::Call_Register(Gpr target)
+            {
+                uint8_t index = Index(target);
+                Prefix(8, 2, index, false);
+                Byte(bytes::kCallIndirect);
+                Byte(static_cast<uint8_t>(bytes::kRegisterDirect | (2 << 3) | (index & 7)));
+            }
+
             void Assembler::Call(uint32_t label, uint32_t owner)
             {
                 Byte(bytes::kCallNear);

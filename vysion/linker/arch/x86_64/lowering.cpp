@@ -154,6 +154,10 @@ namespace vysionc
                         case opcodes::async_result:
                         case opcodes::arg:
                         case opcodes::call:
+                        case opcodes::callr:
+                        case opcodes::module_load:
+                        case opcodes::module_has:
+                        case opcodes::module_getproc:
                         case opcodes::jmp:
                         case opcodes::jz:
                         case opcodes::jnz:
@@ -214,8 +218,8 @@ namespace vysionc
                     return false;
                 }
 
-                __Main = Index_Of(__Entry_Offset);
-                if (__Main == kNone || __Main >= Count())
+                __Main = __Environment.is_dll ? kNone : Index_Of(__Entry_Offset);
+                if (!__Environment.is_dll && (__Main == kNone || __Main >= Count()))
                 {
                     __Environment.diagnostics.Error("ponto de entrada não corresponde a uma instrução");
                     return false;
@@ -244,6 +248,7 @@ namespace vysionc
                         __As.Resolve_Branches();
                         out.bytes = __As.Bytes();
                         out.references = __As.References();
+                        out.instruction_offsets = __Instruction_Positions;
                         for (Reference& reference : out.references)
                         {
                             if (reference.kind == ReferenceKind::CodeLabel)
@@ -463,6 +468,7 @@ namespace vysionc
             {
                 const uint32_t count = Count();
                 __As.Clear();
+                __Instruction_Positions.assign(count, 0);
                 uint32_t local_labels = 0;
                 for (const Instruction& inst : __Instructions)
                 {
@@ -540,6 +546,7 @@ namespace vysionc
                 for (uint32_t i = 0; i < count; ++i)
                 {
                     __As.Bind(i);
+                    __Instruction_Positions[i] = __As.Size();
                     if (__Skip[i])
                     {
                         continue;
@@ -552,7 +559,7 @@ namespace vysionc
                 if (__Has_Task_Input)
                 {
                     __As.Bind(count);
-                    if (!Emit_Entry())
+                    if (!__Environment.is_dll && !Emit_Entry())
                     {
                         return false;
                     }
@@ -560,6 +567,10 @@ namespace vysionc
                     return Emit_Task_Input_Worker();
                 }
                 __As.Bind(count);
+                if(__Environment.is_dll)
+                {
+                    return true;
+                }
                 return Emit_Entry();
             }
 
@@ -870,6 +881,41 @@ namespace vysionc
                     case opcodes::call:
                         __As.Call(__Target[index], index);
                         return true;
+
+                    case opcodes::callr:
+                        __As.Call_Register(Native(ops[0].reg));
+                        return true;
+
+                    case opcodes::module_load:
+                    {
+                        Mov(Gpr::R10, Native(ops[1].reg));
+                        Mov(Gpr::Rcx, Gpr::R10);
+                        if (!Emit_Import_Call(inst.op)) return false;
+                        Mov(Native(ops[0].reg), Gpr::Rax);
+                        return true;
+                    }
+
+                    case opcodes::module_has:
+                    case opcodes::module_getproc:
+                    {
+                        Mov(Gpr::R10, Native(ops[1].reg));
+                        Mov(Gpr::R11, Native(ops[2].reg));
+                        Mov(Gpr::Rcx, Gpr::R10);
+                        Mov(Gpr::Rdx, Gpr::R11);
+                        if (!Emit_Import_Call(inst.op)) return false;
+                        if (inst.op == opcodes::module_getproc)
+                        {
+                            Mov(Native(ops[0].reg), Gpr::Rax);
+                            return true;
+                        }
+                        uint32_t size = bytegen::Bytes_Of(ops[0].reg);
+                        Gpr result = Native(ops[0].reg);
+                        if (result != Gpr::Rax)
+                            __As.Mov_Imm(result, size, 0);
+                        __As.Op_Reg(encoding::kTest, 8, Gpr::Rax, Gpr::Rax, false);
+                        __As.Setcc(Condition::NotEqual, result);
+                        return true;
+                    }
 
                     case opcodes::jmp:
                         __As.Jump(Thread(__Target[index]), index, __Near[index] != 0);

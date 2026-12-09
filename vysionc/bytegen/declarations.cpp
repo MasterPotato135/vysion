@@ -192,6 +192,11 @@ namespace vysionc
             info.data_offset = offset;
             info.layout = layout;
             info.mangled = mangled;
+            if(ctx.mangler.Current_Mode() == NameMangler::Mode::KeepNames && symbol->owner &&
+               symbol->owner->is_public && symbol->access == LexerIds::PUBLIC && field.is_static)
+            {
+                if(!__Context.Add_Data_Export(field.name, offset)) return false;
+            }
             return true;
         }
 
@@ -244,6 +249,17 @@ namespace vysionc
                     if (!Emit_Member(*function, scope))
                     {
                         ok = false;
+                    }
+                    else if(__Context.mangler.Current_Mode() == NameMangler::Mode::KeepNames && klass &&
+                            klass->is_public && class_member->has_access &&
+                            class_member->access == LexerIds::PUBLIC && function->is_static)
+                    {
+                        const Symbol* symbol = __Context.resolver.Symbol_Of(function);
+                        if(symbol == nullptr ||
+                           !__Context.Add_Function_Export(function->name, __Context.Function_Label(*symbol)))
+                        {
+                            ok = false;
+                        }
                     }
                 }
                 else if (const auto* nested = dynamic_cast<const nodes::ClassDecl*>(class_member->member.get()))

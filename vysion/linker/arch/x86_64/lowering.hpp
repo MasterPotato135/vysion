@@ -22,6 +22,7 @@ namespace vysionc
                 CallingConvention convention;
                 ImportTable& imports;
                 bytegen::GenDiagnostics& diagnostics;
+                bool is_dll = false;
             };
 
             struct LoweredCode
@@ -29,6 +30,7 @@ namespace vysionc
                 std::vector<uint8_t> bytes;
                 std::vector<Reference> references;
                 uint32_t entry = 0;
+                std::vector<uint32_t> instruction_offsets;
             };
 
             class Lowering
@@ -111,6 +113,7 @@ namespace vysionc
                 std::vector<uint8_t> __Skip;
                 std::vector<uint8_t> __Fused;
                 std::vector<uint8_t> __Near;
+                std::vector<uint32_t> __Instruction_Positions;
 
                 Assembler __As;
                 uint32_t __Main = kNone;

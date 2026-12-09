@@ -552,7 +552,9 @@ namespace vysionc
 
         bool atomic_type = type->name && type->name->Names.size() == 1 &&
                            type->name->Names[0] == "atomic";
-        if(type->name && !atomic_type && !__Resolver.Find_Type(type->name->Names, __Resolver.Current()))
+        bool module_type = type->name && type->name->Names.size() == 1 &&
+                           type->name->Names[0] == "module_t";
+        if(type->name && !atomic_type && !module_type && !__Resolver.Find_Type(type->name->Names, __Resolver.Current()))
         {
             std::string name = Resolver::Join(type->name->Names);
             Error(DiagnosticKind::UNDECLARED_IDENTIFIER, &origin, name,
@@ -564,6 +566,9 @@ namespace vysionc
             Error(DiagnosticKind::TYPE_MISMATCH, &origin, "atomic",
                   "atomic<T> exige exatamente um tipo inteiro como argumento.");
         }
+        if(module_type && type->args.size() > 1)
+            Error(DiagnosticKind::TYPE_MISMATCH, &origin, "module_t",
+                  "module_t aceita no máximo um tipo de interface.");
         for(const auto& argument : type->args)
         {
             Check_Type(argument.get(), origin);
@@ -1808,6 +1813,20 @@ namespace vysionc
                 result.is_rvalue = true;
                 break;
 
+            case vysionc::AstIds::REQUIRE_EXPR:
+            {
+                const auto& required = static_cast<const nodes::RequireExpr&>(expression);
+                Expr_Result path = Analyze_Expression(required.path.get());
+                if(path.type.base != LexerIds::CHAR || path.type.arrays != 1)
+                    Error(DiagnosticKind::TYPE_MISMATCH, &expression, "require",
+                          "require(path) exige um caminho do tipo char[].");
+                result.type.base = LexerIds::VOID;
+                result.type.is_unknown = false;
+                result.type.is_module = true;
+                result.is_rvalue = true;
+                break;
+            }
+
             case vysionc::AstIds::AWAIT_EXPR:
             {
                 const auto& await_expr = static_cast<const nodes::AwaitExpr&>(expression);
@@ -2228,6 +2247,47 @@ namespace vysionc
                                       const std::vector<Expr_Result>& arguments)
     {
         Expr_Result result;
+        if(!callee.module_method.empty())
+        {
+            if(callee.module_method == "has")
+            {
+                if(arguments.size() != 1 || arguments[0].type.base != LexerIds::CHAR ||
+                   arguments[0].type.arrays != 1)
+                    Error(DiagnosticKind::INVALID_ARGUMENTS, &call, "module_t.has",
+                          "has exige exatamente um nome de símbolo do tipo char[].");
+                result.type = TypeInfo::Primitive(LexerIds::BOOLEAN);
+            }
+            else
+            {
+                Symbol* target = nullptr;
+                if(callee.type.module_api)
+                    for(Symbol* candidate : __Resolver.Find_Members(*callee.type.module_api, callee.module_method))
+                        if(candidate->Is_Function() && candidate->is_static)
+                        {
+                            target = candidate;
+                            break;
+                        }
+                if(callee.type.module_api && !target)
+                    Error(DiagnosticKind::UNDECLARED_MEMBER, &call, callee.module_method,
+                          "A assinatura tipada não declara a função exportada '" + callee.module_method + "'.");
+                if(target && target->Function())
+                {
+                    const nodes::FuncDecl* fn = target->Function();
+                    if(fn->params.size() != arguments.size())
+                        Error(DiagnosticKind::INVALID_ARGUMENTS, &call, callee.module_method,
+                              "quantidade de argumentos incompatível com a assinatura do módulo.");
+                    for(std::size_t i = 0; i < std::min(fn->params.size(), arguments.size()); ++i)
+                        if(fn->params[i] && fn->params[i]->t)
+                            Check_Assignable(arguments[i].type, __Types.From_Type(*fn->params[i]->t),
+                                             *call.args[i], callee.module_method);
+                    result.type = fn->return_type ? __Types.From_Type(*fn->return_type)
+                                                  : TypeInfo::Primitive(LexerIds::VOID);
+                }
+                else result.type = TypeInfo::Primitive(LexerIds::VOID);
+            }
+            result.is_rvalue = true;
+            return result;
+        }
         if(callee.type.is_atomic && callee.type.atomic_value && !callee.atomic_method.empty())
         {
             TypeInfo inner = *callee.type.atomic_value;
@@ -2499,6 +2559,7 @@ namespace vysionc
                                              const nodes::node& origin)
     {
         Expr_Result result;
+
         TypeInfo current = start;
         std::vector<Symbol*> members;
 
@@ -2569,6 +2630,14 @@ namespace vysionc
     Expr_Result Checker::Analyze_Member(const nodes::MemberExpr& member, const Expr_Result& object)
     {
         Expr_Result result;
+
+        if(object.type.is_module)
+        {
+            result.type = object.type;
+            result.module_method = member.name;
+            result.is_rvalue = true;
+            return result;
+        }
 
         if(object.type.is_atomic && object.type.atomic_value)
         {

@@ -22,12 +22,13 @@ namespace vysionc
         __Require_Entry = required;
     }
 
-    bool Sema::Analyze(const std::vector<std::unique_ptr<nodes::node>>& program, const std::string& source_name)
+    bool Sema::Analyze(const std::vector<std::unique_ptr<nodes::node>>& program, const std::string& source_name,
+                       bool project_mode)
     {
         std::size_t errors_before = __Diagnostics.Count(Severity::Error);
 
         // Estrutura do arquivo: uma classe por arquivo, com o nome do arquivo.
-        EntryPoint::Check_File(program, source_name, __Diagnostics);
+        EntryPoint::Check_File(program, source_name, __Diagnostics, project_mode);
 
         // Passagem 1: escopo global e declarações (permite referências antecipadas).
         __Resolver.Reset();

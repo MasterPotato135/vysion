@@ -244,7 +244,7 @@ namespace vysionc
 
     bool TypeInfo::Is_Pointer() const
     {
-        return !is_unknown && (pointers > 0 || arrays > 0);
+        return !is_unknown && (is_module || pointers > 0 || arrays > 0);
     }
 
     bool TypeInfo::Is_Integral() const
@@ -292,7 +292,7 @@ namespace vysionc
 
     bool TypeInfo::Is_Void() const
     {
-        return !is_unknown && !is_null && !klass && !is_atomic && !is_tuple && !is_generator &&
+        return !is_unknown && !is_null && !klass && !is_module && !is_atomic && !is_tuple && !is_generator &&
                pointers == 0 && arrays == 0 && base == LexerIds::VOID;
     }
 
@@ -335,6 +335,7 @@ namespace vysionc
             }
         }
         return base == other.base && klass == other.klass && unique_alias == other.unique_alias &&
+               is_module == other.is_module && module_api == other.module_api &&
                pointers == other.pointers && arrays == other.arrays;
     }
 
@@ -354,6 +355,18 @@ namespace vysionc
         TypeInfo result;
         if(type.name)
         {
+            if(type.name->Names.size() == 1 && type.name->Names[0] == "module_t")
+            {
+                if(type.args.size() > 1)
+                    return TypeInfo::Unknown();
+                TypeInfo module;
+                module.base = LexerIds::VOID;
+                module.is_unknown = false;
+                module.is_module = true;
+                if(!type.args.empty() && type.args[0] && type.args[0]->name)
+                    module.module_api = __Resolver.Find_Type(type.args[0]->name->Names, __Resolver.Current());
+                return module;
+            }
             if(type.name->Names.size() == 1 && type.name->Names[0] == "atomic")
             {
                 if(type.args.size() != 1 || !type.args[0])

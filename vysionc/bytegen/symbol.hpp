@@ -61,6 +61,7 @@ namespace vysionc
             uint32_t generator_handle_offset = 0;
             // True for a local of class type: it owns one reference, released at scope end.
             bool owns_instance = false;
+            std::string constant_string_literal;
         };
 
         // Stack of block scopes. Lookup goes from the innermost scope outward.

@@ -10,7 +10,9 @@ namespace vysionc
         {
             if (target.os == OperatingSystem::Windows && target.arch == Architecture::X86_64)
             {
-                return windows::Link_Windows_X64(bytecode, out, diagnostics);
+                return windows::Link_Windows_X64(bytecode, out, target.output,
+                                                 target.output_name.empty() ? "VysionModule.dll" : target.output_name,
+                                                 diagnostics);
             }
 
             diagnostics.Error("alvo de execução não suportado pelo linker atual");

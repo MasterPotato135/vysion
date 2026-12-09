@@ -126,19 +126,20 @@ namespace vysionc
         }
     }
 
-    void EntryPoint::Check_File(const Program& program, const std::string& source_name, Diagnostics& diagnostics)
+    void EntryPoint::Check_File(const Program& program, const std::string& source_name, Diagnostics& diagnostics,
+                               bool project_mode)
     {
         std::vector<const nodes::ClassDecl*> classes;
         Collect_Classes(program, classes);
 
-        for(std::size_t i = 1; i < classes.size(); ++i)
+        for(std::size_t i = project_mode ? classes.size() : 1; i < classes.size(); ++i)
         {
             diagnostics.Report(Severity::Error, DiagnosticKind::MULTIPLE_CLASSES, classes[i], classes[i]->name,
                                "Somente uma classe é permitida por arquivo: '" + classes[i]->name +
                                    "' não pode ser declarada junto de '" + classes[0]->name + "'.");
         }
 
-        if(source_name.empty())
+        if(project_mode || source_name.empty())
         {
             return;
         }

@@ -483,6 +483,8 @@ namespace vysionc
                 uint32_t handle_offset = __Fn.Frame().Allocate(8, 8);
                 uint32_t value_offset = __Fn.Frame().Allocate(layout.size, layout.align);
                 LocalVariable& local = __Fn.Locals().Declare(variable.name, value_offset, layout, type);
+                if (const auto* text = dynamic_cast<const nodes::StringLiteral*>(variable.init.get()))
+                    local.constant_string_literal = text->value;
                 local.is_generator_binding = true;
                 local.generator_handle_offset = handle_offset;
                 __Fn.Emit().Emit(opcodes::storelocal,
@@ -533,6 +535,10 @@ __Fn.Locals().Find(variable.name)->owns_instance = Is_Managed_Instance(value->ty
 
             uint32_t offset = __Fn.Frame().Allocate(layout.size, layout.align);
             __Fn.Locals().Declare(variable.name, offset, layout, type);
+            if (LocalVariable* local = __Fn.Locals().Find(variable.name))
+                if (type.is_const)
+                    if (const auto* text = dynamic_cast<const nodes::StringLiteral*>(variable.init.get()))
+                        local->constant_string_literal = text->value;
 __Fn.Locals().Find(variable.name)->owns_instance = Is_Managed_Instance(type);
             if (!variable.init)
             {

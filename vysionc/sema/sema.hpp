@@ -35,7 +35,8 @@ namespace vysionc
         // Retorna true quando esta análise não produziu nenhum erro.
         // `source_name` é o caminho do arquivo .vy analisado: o nome da classe precisa ser igual ao
         // nome do arquivo. Cada chamada analisa exatamente um arquivo.
-        bool Analyze(const std::vector<std::unique_ptr<nodes::node>>& program, const std::string& source_name = "");
+        bool Analyze(const std::vector<std::unique_ptr<nodes::node>>& program, const std::string& source_name = "",
+                     bool project_mode = false);
 
         const Diagnostics& Get_Diagnostics() const;
 

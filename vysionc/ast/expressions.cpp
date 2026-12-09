@@ -65,6 +65,8 @@ namespace vysionc
     nodes::NullLiteral::~NullLiteral() {}
     nodes::FormatLiteral::FormatLiteral() {}
     nodes::FormatLiteral::~FormatLiteral() {}
+    nodes::RequireExpr::RequireExpr() {}
+    nodes::RequireExpr::~RequireExpr() {}
 
     nodes::PrimitiveType::PrimitiveType() {}
     nodes::PrimitiveType::~PrimitiveType() {}
@@ -630,6 +632,20 @@ namespace vysionc
         if(!primary->value)
         {
             primary->value = Transform_PromiseExpr();
+        }
+        if(!primary->value)
+        {
+            int require_start = __Cursor;
+            if(Match_Token(LexerIds::REQUIRE))
+            {
+                auto required = std::make_unique<nodes::RequireExpr>();
+                required->id = vysionc::AstIds::REQUIRE_EXPR;
+                required->path = Node_Cast<nodes::Expr>(Transform_Expression());
+                if(required->path)
+                    primary->value = std::move(required);
+                else
+                    __Cursor = require_start;
+            }
         }
         if(!primary->value)
         {

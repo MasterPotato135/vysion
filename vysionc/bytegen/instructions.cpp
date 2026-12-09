@@ -94,6 +94,8 @@ namespace vysionc
                 set({opcodes::callr, opcodes::fnnull}, {R});
                 set({opcodes::callri}, {R, W});
                 set({opcodes::fnptr, opcodes::thread_create}, {R, L});
+                set({opcodes::module_load}, {R, R});
+                set({opcodes::module_has, opcodes::module_getproc}, {R, R, R});
                 set({opcodes::task_create}, {R, L, W});
                 set({opcodes::generator_create}, {R, L, W});
 

@@ -65,7 +65,7 @@ namespace vysionc
                 unknown.klass = ValueClass::Aggregate;
                 return unknown;
             }
-            if (type.is_promise || type.is_generator)
+            if (type.is_promise || type.is_generator || type.is_module)
             {
                 return Pointer_Layout();
             }
