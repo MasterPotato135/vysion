@@ -23,12 +23,12 @@ namespace vysionc
         // matters: the emitter depends on the image and labels already built.
         struct Context
         {
-            Context(const Resolver& resolver, NameMangler::Mode mode);
+            Context(Resolver& resolver, NameMangler::Mode mode);
 
             Context(const Context&) = delete;
             Context& operator=(const Context&) = delete;
 
-            const Resolver& resolver;
+            Resolver& resolver;
             TypeChecker types;
             NameMangler mangler;
             GenDiagnostics diagnostics;

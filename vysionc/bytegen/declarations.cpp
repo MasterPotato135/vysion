@@ -212,8 +212,30 @@ namespace vysionc
                 return ok;
             }
 
-            // Constructors and field initializers are emitted as routines of the class (not for static classes).
             const Symbol* klass = __Context.resolver.Symbol_Of(&cls);
+            struct ResolverScopeGuard
+            {
+                Resolver& resolver;
+                Scope* scope;
+
+                ResolverScopeGuard(Resolver& resolver, Scope* scope) : resolver(resolver), scope(scope)
+                {
+                    if(this->scope)
+                    {
+                        this->resolver.Enter(this->scope);
+                    }
+                }
+
+                ~ResolverScopeGuard()
+                {
+                    if(scope)
+                    {
+                        resolver.Leave();
+                    }
+                }
+            } resolver_scope(__Context.resolver, klass ? klass->body : nullptr);
+
+            // Constructors and field initializers are emitted as routines of the class (not for static classes).
             if (klass != nullptr && klass->body && !klass->is_static_class)
             {
                 for (Symbol* constructor : klass->body->Find_Local("<constructor>"))

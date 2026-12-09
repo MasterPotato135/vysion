@@ -1,4 +1,5 @@
 #include <sema/validator.hpp>
+#include <algorithm>
 #include <functional>
 #include <set>
 
@@ -21,6 +22,31 @@ namespace vysionc
             for(std::size_t i = 0; i < left->args.size(); ++i)
                 if(!Same_Type(left->args[i].get(), right->args[i].get()))
                     return false;
+            return true;
+        }
+
+        bool Same_Interface_Contract(const nodes::FuncDecl& implementation, const nodes::FuncDecl& required)
+        {
+            if(implementation.is_static != required.is_static ||
+               implementation.is_async != required.is_async ||
+               implementation.is_sync != required.is_sync ||
+               implementation.is_yield != required.is_yield ||
+               implementation.params.size() != required.params.size() ||
+               !Same_Type(implementation.return_type.get(), required.return_type.get()))
+            {
+                return false;
+            }
+
+            for(std::size_t i = 0; i < implementation.params.size(); ++i)
+            {
+                const auto& actual = implementation.params[i];
+                const auto& expected = required.params[i];
+                if(!actual || !expected || actual->is_mut != expected->is_mut ||
+                   actual->is_varg != expected->is_varg || !Same_Type(actual->t.get(), expected->t.get()))
+                {
+                    return false;
+                }
+            }
             return true;
         }
 
@@ -266,7 +292,7 @@ namespace vysionc
         }
 
         std::set<const Symbol*> checked_interfaces;
-        std::set<std::string> checked_signatures;
+        std::vector<const nodes::FuncDecl*> checked_contracts;
         std::function<void(const Symbol&)> validate_interface = [&](const Symbol& iface) {
             if(!checked_interfaces.insert(&iface).second || !iface.declaration ||
                iface.declaration->id != vysionc::AstIds::INTERFACE_DECL)
@@ -286,23 +312,29 @@ namespace vysionc
                     {
                         const nodes::FuncDecl* method = candidate ? candidate->Function() : nullptr;
                         if(!method || !candidate->owner ||
-                           candidate->owner->kind == vysionc::AstIds::INTERFACE_DECL)
+                           candidate->owner->kind == vysionc::AstIds::INTERFACE_DECL ||
+                           candidate->access != LexerIds::PUBLIC)
                             continue;
                         if(expected && candidate->signature == expected->signature &&
-                           Same_Type(method->return_type.get(), required->return_type.get()))
+                           Same_Interface_Contract(*method, *required))
                         {
                             implemented = true;
                             break;
                         }
                     }
-                    std::string key = required->name + (expected ? expected->signature : std::string());
-                    if(!implemented && checked_signatures.insert(key).second)
+                    bool duplicate_contract = std::any_of(
+                        checked_contracts.begin(), checked_contracts.end(), [&](const nodes::FuncDecl* previous) {
+                            return previous && previous->name == required->name &&
+                                   Same_Interface_Contract(*previous, *required);
+                        });
+                    if(!implemented && !duplicate_contract)
                     {
                         __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_INTERFACE,
                                              decl, required->name,
                                              "A classe '" + cls.name + "' nÃ£o implementa " + iface.name +
                                                  "::" + required->name + " com a assinatura declarada.");
                     }
+                    checked_contracts.push_back(required.get());
                 }
             }
             for(const Symbol* base : iface.bases)
@@ -386,7 +418,6 @@ namespace vysionc
                 if(inherited->owner && inherited->owner->kind == vysionc::AstIds::INTERFACE_DECL)
                 {
                     // Interface signatures are contracts, not virtual class methods.
-                    found = true;
                     continue;
                 }
 

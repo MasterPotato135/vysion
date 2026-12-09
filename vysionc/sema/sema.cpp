@@ -58,6 +58,11 @@ namespace vysionc
         return __Diagnostics;
     }
 
+    Resolver& Sema::Get_Resolver()
+    {
+        return __Resolver;
+    }
+
     const Resolver& Sema::Get_Resolver() const
     {
         return __Resolver;

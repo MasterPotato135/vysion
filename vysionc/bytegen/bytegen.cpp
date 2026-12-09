@@ -5,7 +5,7 @@ namespace vysionc
 {
     namespace bytegen
     {
-        ByteGen::ByteGen(const Resolver& resolver, NameMangler::Mode mode) : __Context(resolver, mode)
+        ByteGen::ByteGen(Resolver& resolver, NameMangler::Mode mode) : __Context(resolver, mode)
         {
         }
 

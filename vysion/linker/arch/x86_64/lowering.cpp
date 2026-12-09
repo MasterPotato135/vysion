@@ -1957,7 +1957,7 @@ namespace vysionc
                 __As.Op_Reg(encoding::kAdd, 8, Gpr::R11, Gpr::R11, false);
                 __As.Arith_Imm(extension::kAdd, Gpr::R11, 16);
                 __As.Op_Reg(encoding::kAdd, 8, Gpr::R11, Gpr::R12, false);
-                Mov(Gpr::R9, Gpr::R11);
+                Mov(Gpr::R9, Gpr::R12);
                 Mov(Gpr::R10, Gpr::R9);
                 __As.Arith_Imm(extension::kAdd, Gpr::R10, 8);
                 __As.Op_Base(encoding::kMovLoad, 8, Gpr::R10, Gpr::R10);

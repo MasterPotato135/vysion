@@ -20,7 +20,7 @@ namespace vysionc
         class ByteGen
         {
         public:
-            explicit ByteGen(const Resolver& resolver, NameMangler::Mode mode = NameMangler::Mode::Mangled);
+            explicit ByteGen(Resolver& resolver, NameMangler::Mode mode = NameMangler::Mode::Mangled);
 
             bool Generate(const nodes::Program& program);
 

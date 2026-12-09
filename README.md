@@ -89,6 +89,22 @@ The compiler infrastructure, lexer, parser, and language design are under constr
 
 ## Async/await status
 
+## Recursos implementados na `develop`
+
+Os recursos abaixo estão implementados no compilador e no backend Windows x86-64:
+
+| Recurso | Estado |
+| --- | --- |
+| `atomic<T>` | Declaração de atomics inteiros, operações `load`, `store`, `fetch_add` e `fetch_sub`, além de compartilhamento por parâmetros `mut atomic<T>` em funções `async`. |
+| Interfaces | Declaração, herança entre interfaces, implementação por classes e validação das assinaturas exigidas. |
+| `friend` | Amizade com classes e funções, com acesso a membros privados e protegidos conforme as regras de visibilidade. |
+| `sealed` / `final` | Classes `sealed` não podem ser herdadas; métodos `final` não podem ser sobrescritos. |
+| `if inline` | Avaliação de condições constantes durante a análise semântica e inclusão apenas dos membros selecionados. |
+| `union` / `unionid()` | Armazenamento compartilhado de membros e consulta do identificador do tipo ativo. |
+| `unique typedef` | Alias nominal distinto; conversões entre tipos únicos requerem compatibilidade com a identidade do alias. |
+
+O suporte descrito é o que existe atualmente no compilador; restrições específicas do backend podem limitar os tipos ou operações disponíveis em tempo de execução.
+
 The Windows x86-64 backend supports `async` functions with integer parameters up to 64 bits, pointer parameters, and `void`, integer results up to 32 bits, or `char[]` results. Calls start a native thread and return a `promise<T>` handle; `await` blocks until completion and reads the result. Async functions can take `mut atomic<T>` parameters, where `T` is an integer type. These atomics are shared with the caller while the task runs, and `await` returns a tuple containing the function result followed by the current value of each mutable atomic argument:
 
 ```java
