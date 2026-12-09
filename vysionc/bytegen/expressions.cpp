@@ -1,4 +1,4 @@
-#include <cstring>
+﻿#include <cstring>
 #include <set>
 #include <bytegen/calls.hpp>
 #include <bytegen/expressions.hpp>
@@ -2327,6 +2327,16 @@ namespace vysionc
 
         std::optional<Value> ExpressionGen::Assignment(const nodes::AssignmentExpr& expr)
         {
+            if(const auto* target = dynamic_cast<const nodes::PostfixExpr*>(expr.target.get());
+               target && target->parts.size() == 1)
+            {
+                const auto* index = dynamic_cast<const nodes::IndexExpr*>(target->parts[0].get());
+                if(index && index->index && target->primary)
+                {
+                    return Array_Assignment(expr, *target, *index);
+                }
+            }
+
             std::string name;
             if (!Simple_Name(*expr.target, name))
             {
@@ -2438,6 +2448,26 @@ namespace vysionc
                 return std::nullopt;
             }
 
+            if(expr.parts.size() == 1)
+            {
+                const auto* index = dynamic_cast<const nodes::IndexExpr*>(expr.parts[0].get());
+                if(index && index->index)
+                {
+                    std::string name;
+                    const FunctionState::VargsSlots* vargs = __Fn.Vargs();
+                    if(Simple_Name(*expr.primary, name) && vargs && vargs->name == name)
+                    {
+                        return Vargs_Index(name, *index->index, false);
+                    }
+                    std::optional<Value> array = Generate(*expr.primary);
+                    if(!array)
+                    {
+                        return std::nullopt;
+                    }
+                    return Array_Index(std::move(*array), *index->index);
+                }
+            }
+
             std::string first;
             if (!Simple_Name(*expr.primary, first))
             {
@@ -2448,6 +2478,7 @@ namespace vysionc
                 __Fn.Ctx().Error("encadeamento sobre expressão ainda não suportado");
                 return std::nullopt;
             }
+
 
             if(expr.parts.size() == 1)
             {
@@ -2923,6 +2954,142 @@ namespace vysionc
                 return __Calls->Call_Function(*target, args, expr, &*self);
             }
             return __Calls->Call_Function(*target, args, expr);
+        }
+
+        bool ExpressionGen::Array_Element_Offset(const Value& array, const nodes::Expr& index_expr,
+                                                  Value& offset)
+        {
+            Context& ctx = __Fn.Ctx();
+            if(array.type.arrays == 0 || array.type.pointers != 0 || array.type.references != 0)
+            {
+                ctx.Error("indexação exige um array");
+                return false;
+            }
+
+            TypeInfo element_type = array.type;
+            --element_type.arrays;
+            TypeLayout element_layout = Layout_Of(element_type);
+            if(!element_layout.Is_Scalar() || element_layout.size == 0 || element_layout.size > 8)
+            {
+                ctx.Error("indexação gerada exige elementos escalares de até 8 bytes");
+                return false;
+            }
+
+            std::optional<Value> index = Generate(index_expr);
+            if(!index)
+            {
+                return false;
+            }
+            if(!index->type.Is_Integral())
+            {
+                ctx.Error("índice de array precisa ter tipo inteiro");
+                Release(*index);
+                return false;
+            }
+
+            Emitter& emitter = __Fn.Emit();
+            Value unsigned_index = std::move(*index);
+            if(Bytes_Of(unsigned_index.reg) != 8)
+            {
+                Reg widened = Register_For_Size(Column_Of(unsigned_index.reg), 8, false);
+                emitter.Emit(unsigned_index.layout.is_signed ? opcodes::sext : opcodes::zext,
+                             {Operand::Register(widened), Operand::Register(unsigned_index.reg)});
+                unsigned_index.reg = widened;
+            }
+            unsigned_index.layout = Primitive_Layout(LexerIds::ULONG);
+
+            if(element_layout.size != 1)
+            {
+                for(uint32_t scale = 1; scale < element_layout.size; scale *= 2)
+                {
+                    emitter.Emit(opcodes::addx,
+                                 {Operand::Register(unsigned_index.reg), Operand::Register(unsigned_index.reg)});
+                }
+            }
+            offset = std::move(unsigned_index);
+            return true;
+        }
+
+        std::optional<Value> ExpressionGen::Array_Index(Value array, const nodes::Expr& index)
+        {
+            TypeInfo element_type = array.type;
+            if(element_type.arrays == 0)
+            {
+                __Fn.Ctx().Error("indexação exige um array");
+                Release(array);
+                return std::nullopt;
+            }
+            --element_type.arrays;
+            TypeLayout element_layout = Layout_Of(element_type);
+            Value offset;
+            if(!Array_Element_Offset(array, index, offset))
+            {
+                Release(array);
+                return std::nullopt;
+            }
+            std::optional<Value> result = Acquire_Value(element_type, element_layout);
+            if(!result)
+            {
+                Release(array);
+                Release(offset);
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::arrget, {Operand::Register(result->reg), Operand::Register(array.reg),
+                                               Operand::Register(offset.reg)});
+            Release(array);
+            Release(offset);
+            return result;
+        }
+
+        std::optional<Value> ExpressionGen::Array_Assignment(const nodes::AssignmentExpr& expr,
+                                                             const nodes::PostfixExpr& target,
+                                                             const nodes::IndexExpr& index)
+        {
+            if(expr.op != Op::OP_ASSIGN)
+            {
+                __Fn.Ctx().Error("atribuição composta a elementos de array não suportada");
+                return std::nullopt;
+            }
+            std::optional<Value> value = Generate(*expr.value);
+            if(!value)
+            {
+                return std::nullopt;
+            }
+            std::optional<Value> array = Generate(*target.primary);
+            if(!array)
+            {
+                Release(*value);
+                return std::nullopt;
+            }
+            TypeInfo element_type = array->type;
+            if(element_type.arrays == 0)
+            {
+                __Fn.Ctx().Error("indexação exige um array");
+                Release(*array);
+                Release(*value);
+                return std::nullopt;
+            }
+            --element_type.arrays;
+            TypeLayout element_layout = Layout_Of(element_type);
+            Value offset;
+            if(!Array_Element_Offset(*array, *index.index, offset))
+            {
+                Release(*array);
+                Release(*value);
+                return std::nullopt;
+            }
+            value = Convert(std::move(*value), element_layout);
+            if(!value)
+            {
+                Release(*array);
+                Release(offset);
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::arrset, {Operand::Register(array->reg), Operand::Register(offset.reg),
+                                               Operand::Register(value->reg)});
+            Release(*array);
+            Release(offset);
+            return value;
         }
 
         std::optional<Value> ExpressionGen::Cast(const nodes::CastExpr& expr)

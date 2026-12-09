@@ -2552,7 +2552,7 @@ namespace vysionc
                     {
                         element.type = current.type;
                         element.type.arrays -= 1;
-                        element.is_rvalue = true;
+                        element.is_rvalue = false;
                     }
                     current = element;
                     break;

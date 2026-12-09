@@ -140,6 +140,11 @@ struct Field_Path
             std::optional<Value> Unary(const nodes::UnaryExpr& expr);
             std::optional<Value> Assignment(const nodes::AssignmentExpr& expr);
             std::optional<Value> Postfix(const nodes::PostfixExpr& expr);
+            std::optional<Value> Array_Index(Value array, const nodes::Expr& index);
+            std::optional<Value> Array_Assignment(const nodes::AssignmentExpr& expr,
+                                                  const nodes::PostfixExpr& target,
+                                                  const nodes::IndexExpr& index);
+            bool Array_Element_Offset(const Value& array, const nodes::Expr& index, Value& offset);
             std::optional<Value> Cast(const nodes::CastExpr& expr);
             std::optional<Value> Await(const nodes::AwaitExpr& expr);
             std::optional<Value> Union_Field(Value union_value, int32_t offset, const TypeInfo& type);

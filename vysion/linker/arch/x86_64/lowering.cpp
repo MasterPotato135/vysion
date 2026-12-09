@@ -127,6 +127,8 @@ namespace vysionc
                         case opcodes::ld:
                         case opcodes::ldi:
                         case opcodes::ldr:
+                        case opcodes::arrget:
+                        case opcodes::arrset:
                         case opcodes::getfield:
                         case opcodes::setfield:
                         case opcodes::reinterpret:
@@ -640,6 +642,22 @@ namespace vysionc
                     case opcodes::ldr:
                         __As.Op_Base(encoding::kMovLoad, 8, Native(ops[0].reg), Native(ops[1].reg));
                         return true;
+
+                    case opcodes::arrget:
+                    {
+                        Mov(Gpr::R11, Native(ops[1].reg));
+                        __As.Op_Reg(encoding::kAdd, 8, Native(ops[2].reg), Gpr::R11, false);
+                        __As.Op_Base(encoding::kMovLoad, bytegen::Bytes_Of(ops[0].reg), Native(ops[0].reg), Gpr::R11);
+                        return true;
+                    }
+
+                    case opcodes::arrset:
+                    {
+                        Mov(Gpr::R11, Native(ops[0].reg));
+                        __As.Op_Reg(encoding::kAdd, 8, Native(ops[1].reg), Gpr::R11, false);
+                        __As.Op_Base(encoding::kMovStore, bytegen::Bytes_Of(ops[2].reg), Native(ops[2].reg), Gpr::R11);
+                        return true;
+                    }
 
                     // Bitcast: the bits are kept as they are, so the copy is the whole conversion.
                     // A transfer inside one register (the IEEE domain marker) changes no bit and emits nothing.
