@@ -81,6 +81,8 @@ namespace vysionc
         std::unordered_map<const nodes::node*, int64_t> __Sizeof_Values;
 
         bool Is_Variable_Name(const nodes::Type& type);
+        bool Size_Of_Type(const TypeInfo& type, int64_t& out, std::unordered_set<const Symbol*>& visiting);
+        bool Size_Of_Class(const Symbol& klass, int64_t& out, std::unordered_set<const Symbol*>& visiting);
 
         void Error(DiagnosticKind kind, const nodes::node* origin, const std::string& element,
                    const std::string& message);

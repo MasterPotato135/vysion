@@ -42,6 +42,7 @@ namespace vysionc
                 case LexerIds::DOUBLE:   return "double";
                 case LexerIds::BOOLEAN:  return "boolean";
                 case LexerIds::VOID:     return "void";
+                case LexerIds::FORMAT:   return "format";
                 default:                 return "?";
             }
         }

@@ -41,7 +41,8 @@ std::optional<Value> Call_Constructor(LabelId label, const nodes::ConstructorDec
             // Call to a function with a vargs parameter: the extra arguments are packed into one heap block.
             std::optional<Value> Call_Varargs(const Symbol& target, const nodes::FuncDecl& declaration,
                                               const std::vector<const nodes::Expr*>& args);
-            std::optional<Value> Pack_Varargs(const std::vector<const nodes::Expr*>& extras);
+            std::optional<Value> Pack_Varargs(const std::vector<const nodes::Expr*>& extras,
+                                              const std::vector<TypeInfo>* expected_types = nullptr);
             std::optional<Value> Call_Async_Function(const Symbol& target, const nodes::FuncDecl& declaration,
                                                      const std::vector<const nodes::Expr*>& args);
             std::optional<Value> Call_Generator_Function(const Symbol& target, const nodes::FuncDecl& declaration,

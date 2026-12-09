@@ -36,6 +36,7 @@ namespace vysionc
         void Declare_Top_Level(const nodes::node& node);
         void Declare_Namespace(const nodes::NamespaceDecl& decl);
         bool Validate_Typedefs() const;
+        const nodes::TypedefDecl* Find_Format(const std::string& alias) const;
         // Escopo onde as declarações de topo entram: o namespace do arquivo/bloco ou o global.
         Scope& Top_Scope();
 
@@ -75,6 +76,7 @@ namespace vysionc
         std::vector<Symbol*> __Classes;
         std::vector<Symbol*> __Interfaces;
         std::vector<Symbol*> __Typedefs;
+        std::vector<const nodes::TypedefDecl*> __Formats;
         Scope* __File_Scope = nullptr;
 
         Symbol* Declare(Scope& scope, std::unique_ptr<Symbol> symbol, const nodes::node& origin);

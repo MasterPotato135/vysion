@@ -211,6 +211,7 @@ namespace vysionc
         __Classes.clear();
         __Interfaces.clear();
         __Typedefs.clear();
+        __Formats.clear();
         __File_Scope = nullptr;
         __Stack.clear();
         __Scopes.clear();
@@ -348,8 +349,22 @@ namespace vysionc
                 break;
 
             case vysionc::AstIds::TYPEDEF_DECL:
-                Declare_Typedef(static_cast<const nodes::TypedefDecl&>(node), Top_Scope());
+            {
+                const auto& alias = static_cast<const nodes::TypedefDecl&>(node);
+                if(alias.is_format)
+                {
+                    auto duplicate = std::find_if(__Formats.begin(), __Formats.end(), [&](const auto* existing) {
+                        return existing && existing->alias == alias.alias;
+                    });
+                    if(duplicate != __Formats.end())
+                        __Diagnostics.Report(Severity::Error, DiagnosticKind::DUPLICATE_DECLARATION, &alias,
+                                             alias.alias, "O formato tipado '" + alias.alias + "' foi declarado mais de uma vez.");
+                    else
+                        __Formats.push_back(&alias);
+                }
+                else Declare_Typedef(alias, Top_Scope());
                 break;
+            }
 
             case vysionc::AstIds::UNIQUE_DECL:
             {
@@ -529,6 +544,14 @@ namespace vysionc
             valid = visit_alias(alias) && valid;
         }
         return valid;
+    }
+
+    const nodes::TypedefDecl* Resolver::Find_Format(const std::string& alias) const
+    {
+        for(const nodes::TypedefDecl* format : __Formats)
+            if(format && format->alias == alias)
+                return format;
+        return nullptr;
     }
 
     Symbol* Resolver::Declare_Typedef(const nodes::TypedefDecl& decl, Scope& parent)

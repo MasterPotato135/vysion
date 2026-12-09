@@ -9,7 +9,8 @@ namespace vysionc
                ParserStatement::Is(T, index, LexerIds::INT) || ParserStatement::Is(T, index, LexerIds::UINT) ||
                ParserStatement::Is(T, index, LexerIds::LONG) || ParserStatement::Is(T, index, LexerIds::ULONG) ||
                ParserStatement::Is(T, index, LexerIds::FLOAT) || ParserStatement::Is(T, index, LexerIds::DOUBLE) ||
-               ParserStatement::Is(T, index, LexerIds::BOOLEAN) || ParserStatement::Is(T, index, LexerIds::VOID);
+               ParserStatement::Is(T, index, LexerIds::BOOLEAN) || ParserStatement::Is(T, index, LexerIds::VOID) ||
+               ParserStatement::Is(T, index, LexerIds::FORMAT);
     }
 
     bool ParserTypes::IsPointerOp(const Tokens& T, int index)

@@ -548,8 +548,15 @@ namespace vysionc
             ~TypedefDecl();
 
             bool is_unique = false;
+            bool is_format = false;
             std::string alias = "";
             std::unique_ptr<Type> target;
+            struct Rule
+            {
+                std::string specifier;
+                std::unique_ptr<Type> type;
+            };
+            std::vector<Rule> format_rules;
         };
 
         struct TemplateDecl : node

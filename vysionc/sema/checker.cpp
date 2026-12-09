@@ -140,6 +140,31 @@ namespace vysionc
                 Check_Function(static_cast<const nodes::FuncDecl&>(node));
                 break;
 
+            case vysionc::AstIds::TYPEDEF_DECL:
+            {
+                const auto& format = static_cast<const nodes::TypedefDecl&>(node);
+                if(format.is_format)
+                {
+                    for(std::size_t i = 0; i < format.format_rules.size(); ++i)
+                    {
+                        const auto& rule = format.format_rules[i];
+                        if(rule.type) Check_Type(rule.type.get(), format);
+                        std::string key = rule.specifier;
+                        if(key.size() >= 2 && key.front() == '"' && key.back() == '"')
+                            key = key.substr(1, key.size() - 2);
+                        if(key.empty())
+                            Error(DiagnosticKind::INVALID_ARGUMENTS, &format, format.alias,
+                                  "Um especificador de format tipado não pode ser vazio.");
+                        for(std::size_t j = 0; j < i; ++j)
+                            if(format.format_rules[j].specifier == rule.specifier)
+                                Error(DiagnosticKind::DUPLICATE_DECLARATION, &format, key,
+                                      "O especificador '" + key + "' foi declarado mais de uma vez.");
+                    }
+                }
+                else if(format.target) Check_Type(format.target.get(), format);
+                break;
+            }
+
             case vysionc::AstIds::ASYNC_DECL:
             {
                 const auto& wrapper = static_cast<const nodes::AsyncDecl&>(node);
@@ -468,6 +493,9 @@ namespace vysionc
                 Error(DiagnosticKind::INVALID_ARGUMENTS, parameter.get(), parameter->name,
                       "vargs deve ser o último parâmetro da função.");
             }
+            if(parameter->t && parameter->t->base == LexerIds::FORMAT && !parameter->is_varg)
+                Error(DiagnosticKind::INVALID_MODIFIER, parameter.get(), parameter->name,
+                      "O tipo format só pode ser usado em um parâmetro vargs.");
             Check_Type(parameter->t.get(), *parameter);
             if(parameter->default_value)
             {
@@ -1052,29 +1080,6 @@ namespace vysionc
     // Arrays e classes ainda não têm layout definido e retornam falso.
     namespace
     {
-        bool Size_Of_Type(const TypeInfo& type, int64_t& out)
-        {
-            if(type.arrays > 0 || type.is_unknown)
-            {
-                return false;
-            }
-            if(type.pointers > 0 || type.references > 0)
-            {
-                out = 8;
-                return true;
-            }
-            if(type.klass)
-            {
-                return false;
-            }
-            const int bits = Integer_Bits(type.base);
-            if(bits == 0)
-            {
-                return false;
-            }
-            out = bits / 8;
-            return true;
-        }
     }
 
     // Nome simples que resolve para variável (e não para tipo): sizeof(c) mede a variável.
@@ -1097,6 +1102,147 @@ namespace vysionc
             }
         }
         return false;
+    }
+
+    bool Checker::Size_Of_Type(const TypeInfo& type, int64_t& out,
+                               std::unordered_set<const Symbol*>& visiting)
+    {
+        if(type.is_unknown || type.is_tuple || type.is_module || type.is_generator || type.is_promise)
+        {
+            return false;
+        }
+        if(type.is_atomic)
+        {
+            return type.atomic_value && Size_Of_Type(*type.atomic_value, out, visiting);
+        }
+        // Arrays keep their reference representation. A class value, pointer, or
+        // reference measures the managed instance instead of the 8-byte handle.
+        if(type.arrays > 0)
+        {
+            out = 8;
+            return true;
+        }
+        if(type.klass)
+        {
+            return Size_Of_Class(*type.klass, out, visiting);
+        }
+        if(type.pointers > 0 || type.references > 0 || type.is_null)
+        {
+            out = 8;
+            return true;
+        }
+
+        switch(type.base)
+        {
+            case LexerIds::CHAR:
+            case LexerIds::BYTE:
+            case LexerIds::BOOLEAN: out = 1; return true;
+            case LexerIds::SHORT:
+            case LexerIds::USHORT: out = 2; return true;
+            case LexerIds::INT:
+            case LexerIds::UINT:
+            case LexerIds::FLOAT: out = 4; return true;
+            case LexerIds::LONG:
+            case LexerIds::ULONG:
+            case LexerIds::DOUBLE: out = 8; return true;
+            default: return false;
+        }
+    }
+
+    bool Checker::Size_Of_Class(const Symbol& klass, int64_t& out,
+                                std::unordered_set<const Symbol*>& visiting)
+    {
+        if(klass.is_static_class || !visiting.insert(&klass).second)
+        {
+            return false;
+        }
+
+        int64_t size = 8; // runtime type id, matching the object allocation layout
+        std::unordered_set<const Symbol*> inheritance_path;
+        auto append_fields = [&](auto&& self, const Symbol& current) -> bool
+        {
+            if(!inheritance_path.insert(&current).second)
+            {
+                return false;
+            }
+            for(const Symbol* base : current.bases)
+            {
+                if(base && !self(self, *base))
+                {
+                    inheritance_path.erase(&current);
+                    return false;
+                }
+            }
+
+            const nodes::ClassDecl* declaration = current.Class();
+            if(!declaration || !declaration->body)
+            {
+                inheritance_path.erase(&current);
+                return true;
+            }
+            for(const auto& outer : declaration->body->members)
+            {
+                if(!outer || outer->id != vysionc::AstIds::CLASS_MEMBER)
+                {
+                    continue;
+                }
+                const auto& wrapper = static_cast<const nodes::ClassMember&>(*outer);
+                if(!wrapper.member || wrapper.member->id != vysionc::AstIds::FIELD_DECL)
+                {
+                    continue;
+                }
+                const auto& field = static_cast<const nodes::FieldDecl&>(*wrapper.member);
+                if(field.is_static)
+                {
+                    continue;
+                }
+                if(!field.type)
+                {
+                    inheritance_path.erase(&current);
+                    return false;
+                }
+
+                TypeInfo field_type = __Types.From_Type(*field.type);
+                int64_t field_size = 0;
+                int64_t alignment = 0;
+                // Class-valued fields are managed references. Their declared class has
+                // a separate instance layout, just like array fields hold a reference.
+                if(field_type.klass && field_type.pointers == 0 && field_type.references == 0 &&
+                   field_type.arrays == 0)
+                {
+                    field_size = alignment = 8;
+                }
+                else if(!Size_Of_Type(field_type, field_size, visiting))
+                {
+                    inheritance_path.erase(&current);
+                    return false;
+                }
+                alignment = field_size >= 8 ? 8 : field_size;
+                if(alignment <= 0 || size > INT64_MAX - (alignment - 1))
+                {
+                    inheritance_path.erase(&current);
+                    return false;
+                }
+                size = (size + alignment - 1) / alignment * alignment;
+                if(size > INT64_MAX - field_size)
+                {
+                    inheritance_path.erase(&current);
+                    return false;
+                }
+                size += field_size;
+            }
+            inheritance_path.erase(&current);
+            return true;
+        };
+
+        const bool valid = append_fields(append_fields, klass);
+        visiting.erase(&klass);
+        if(!valid || size > INT64_MAX - 7)
+        {
+            return false;
+        }
+        out = (size + 7) / 8 * 8;
+        return true;
     }
 
     bool Checker::Evaluate_Constant(const nodes::node* expression, int64_t& out, int depth)
@@ -1581,6 +1727,8 @@ namespace vysionc
             }
 
             case vysionc::AstIds::FORMAT_LITERAL:
+                result.type = TypeInfo::Primitive(LexerIds::CHAR);
+                result.type.arrays = 1;
                 result.is_rvalue = true;
                 break;
 
@@ -1767,14 +1915,15 @@ namespace vysionc
                 }
 
                 int64_t bytes = 0;
-                if(!measured.is_unknown && Size_Of_Type(measured, bytes))
+                std::unordered_set<const Symbol*> visiting;
+                if(!measured.is_unknown && Size_Of_Type(measured, bytes, visiting))
                 {
                     __Sizeof_Values[&expression] = bytes;
                 }
                 else if(!measured.is_unknown)
                 {
                     Error(DiagnosticKind::TYPE_MISMATCH, &expression, "sizeof",
-                          "sizeof ainda não suporta arrays nem classes nesta versão.");
+                          "tipo sem layout suportado por sizeof.");
                 }
 
                 result.type = TypeInfo::Primitive(LexerIds::INT);
@@ -2434,6 +2583,100 @@ namespace vysionc
                     else
                     {
                         Check_Assignable(arguments[i].type, parameter_type, *call.args[i], parameter->name);
+                    }
+                }
+            }
+
+            if(!declaration->params.empty() && declaration->params.back() &&
+               declaration->params.back()->is_varg && declaration->params.back()->t &&
+               declaration->params.back()->t->base == LexerIds::FORMAT)
+            {
+                const std::size_t fixed = declaration->params.size() - 1;
+                const nodes::TypedefDecl* schema = nullptr;
+                if(fixed > 0 && declaration->params[0] && declaration->params[0]->t &&
+                   declaration->params[0]->t->name && !declaration->params[0]->t->name->Names.empty())
+                {
+                    const auto& names = declaration->params[0]->t->name->Names;
+                    schema = __Resolver.Find_Format(names.back());
+                }
+                if(!schema)
+                {
+                    Error(DiagnosticKind::TYPE_MISMATCH, &call, name,
+                          "O primeiro parâmetro de uma função com vargs format deve usar um tipo com regras format declaradas.");
+                }
+                else if(fixed == 0 || call.args.empty() || !call.args[0])
+                {
+                    Error(DiagnosticKind::INVALID_ARGUMENTS, &call, name,
+                          "Uma chamada com vargs format precisa fornecer a string de formato no primeiro parâmetro.");
+                }
+                else
+                {
+                    const nodes::ValueExpr* literal = dynamic_cast<const nodes::StringLiteral*>(call.args[0].get());
+                    if(!literal)
+                        literal = dynamic_cast<const nodes::FormatLiteral*>(call.args[0].get());
+                    if(!literal)
+                    {
+                        if(const auto* primary = dynamic_cast<const nodes::PrimaryExpr*>(call.args[0].get()))
+                        {
+                            literal = dynamic_cast<const nodes::StringLiteral*>(primary->value.get());
+                            if(!literal)
+                                literal = dynamic_cast<const nodes::FormatLiteral*>(primary->value.get());
+                        }
+                    }
+                    if(!literal)
+                    {
+                        Error(DiagnosticKind::NOT_CONSTANT_EXPRESSION, call.args[0].get(), name,
+                              "A string de uma chamada com vargs format deve ser literal para validar os argumentos.");
+                    }
+                    else
+                    {
+                        std::string format_text = literal->value;
+                        if(format_text.size() >= 2 && format_text.front() == '"' && format_text.back() == '"')
+                            format_text = format_text.substr(1, format_text.size() - 2);
+                        std::size_t extra = fixed;
+                        for(std::size_t cursor = 0; cursor < format_text.size();)
+                        {
+                            if(format_text[cursor] != '%')
+                            {
+                                ++cursor;
+                                continue;
+                            }
+                            const nodes::TypedefDecl::Rule* matched_rule = nullptr;
+                            std::string matched_key;
+                            for(const auto& rule : schema->format_rules)
+                            {
+                                std::string key = rule.specifier;
+                                if(key.size() >= 2 && key.front() == '"' && key.back() == '"')
+                                    key = key.substr(1, key.size() - 2);
+                                if(key.size() > matched_key.size() && format_text.compare(cursor, key.size(), key) == 0)
+                                {
+                                    matched_rule = &rule;
+                                    matched_key = std::move(key);
+                                }
+                            }
+                            if(!matched_rule)
+                            {
+                                Error(DiagnosticKind::INVALID_ARGUMENTS, call.args[0].get(), "%",
+                                      "O especificador de formato na string não possui uma regra declarada.");
+                                ++cursor;
+                                continue;
+                            }
+                            if(extra >= arguments.size())
+                            {
+                                Error(DiagnosticKind::INVALID_ARGUMENTS, &call, matched_key,
+                                      "Falta um argumento para o especificador '" + matched_key + "'.");
+                            }
+                            else if(matched_rule->type)
+                            {
+                                Check_Assignable(arguments[extra].type, __Types.From_Type(*matched_rule->type),
+                                                 *call.args[extra], matched_key);
+                            }
+                            ++extra;
+                            cursor += matched_key.size();
+                        }
+                        if(extra != arguments.size())
+                            Error(DiagnosticKind::INVALID_ARGUMENTS, &call, name,
+                                  "A quantidade de argumentos extras não corresponde aos especificadores da string.");
                     }
                 }
             }

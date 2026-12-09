@@ -466,6 +466,58 @@ namespace vysionc
         decl->alias = Current_Token().lex;
         Advance_Token();
 
+        if(Match_Token(LexerIds::COMMA))
+        {
+            if(!Match_Token(LexerIds::FORMAT) || !Match_Token(LexerIds::OP_ASSIGN) ||
+               !Check_Token(LexerIds::UNKNOWN) || Current_Token().lex != "fr")
+            {
+                __Cursor = start;
+                return nullptr;
+            }
+            decl->is_format = true;
+            Advance_Token();
+            if(!Match_Token(LexerIds::OP_ELLIPSIS) || !Match_Token(LexerIds::LEFT_BRACE))
+            {
+                __Cursor = start;
+                return nullptr;
+            }
+            while(Has_Token() && !Check_Token(LexerIds::RIGHT_BRACE))
+            {
+                if(!Check_Token(LexerIds::STRING_LITERAL))
+                {
+                    __Cursor = start;
+                    return nullptr;
+                }
+                nodes::TypedefDecl::Rule rule;
+                rule.specifier = Current_Token().lex;
+                Advance_Token();
+                if(!Match_Token(LexerIds::OP_ARROW))
+                {
+                    __Cursor = start;
+                    return nullptr;
+                }
+                rule.type = Node_Cast<nodes::Type>(Transform_Type());
+                if(!rule.type)
+                {
+                    __Cursor = start;
+                    return nullptr;
+                }
+                decl->format_rules.push_back(std::move(rule));
+                if(!Match_Token(LexerIds::SEMICOLON))
+                {
+                    __Cursor = start;
+                    return nullptr;
+                }
+            }
+            if(decl->format_rules.empty() || !Match_Token(LexerIds::RIGHT_BRACE) ||
+               !Match_Token(LexerIds::SEMICOLON))
+            {
+                __Cursor = start;
+                return nullptr;
+            }
+            return decl;
+        }
+
         if(!Match_Token(LexerIds::OP_ASSIGN))
         {
             __Cursor = start;

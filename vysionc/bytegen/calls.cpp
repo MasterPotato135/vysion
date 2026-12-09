@@ -800,7 +800,8 @@ namespace vysionc
         // Heap block of a vargs call: [count (8)][(type id (8), value (8)) x count]. Values are kept as 8-byte words.
         // The block is allocated first, because the count is known from the call; each extra argument is
         // written into it as soon as it is evaluated, so only a few temporaries are alive at any time.
-        std::optional<Value> CallGen::Pack_Varargs(const std::vector<const nodes::Expr*>& extras)
+        std::optional<Value> CallGen::Pack_Varargs(const std::vector<const nodes::Expr*>& extras,
+                                                   const std::vector<TypeInfo>* expected_types)
         {
             const uint64_t count = extras.size();
             std::optional<Reg> block = __Fn.Temps().Acquire(8, false);
@@ -826,6 +827,21 @@ namespace vysionc
                 if (!value)
                 {
                     return std::nullopt;
+                }
+                if (expected_types != nullptr)
+                {
+                    if (i >= expected_types->size())
+                    {
+                        __Fn.Ctx().Error("metadados de formato tipado inconsistentes");
+                        __Expr.Release(*value);
+                        return std::nullopt;
+                    }
+                    TypeInfo expected = (*expected_types)[i];
+                    std::optional<Value> converted = __Expr.Convert(*value, Layout_Of(expected));
+                    if (!converted)
+                        return std::nullopt;
+                    value = std::move(converted);
+                    value->type = expected;
                 }
                 std::optional<Value> tag = __Expr.Typeid_Of(value->type);
                 if (!tag)
@@ -892,7 +908,69 @@ namespace vysionc
             }
 
             std::vector<const nodes::Expr*> extra_args(args.begin() + static_cast<std::ptrdiff_t>(fixed), args.end());
-            std::optional<Value> pack = Pack_Varargs(extra_args);
+            std::vector<TypeInfo> format_types;
+            const std::vector<TypeInfo>* expected_format_types = nullptr;
+            const nodes::item& varg = *declaration.params.back();
+            if (varg.t && varg.t->base == LexerIds::FORMAT)
+            {
+                const nodes::TypedefDecl* schema = nullptr;
+                if (fixed > 0 && declaration.params[0] && declaration.params[0]->t &&
+                    declaration.params[0]->t->name && !declaration.params[0]->t->name->Names.empty())
+                    schema = ctx.resolver.Find_Format(declaration.params[0]->t->name->Names.back());
+                const nodes::Expr* format_expr = args.empty() ? nullptr : args[0];
+                const nodes::ValueExpr* format_literal = dynamic_cast<const nodes::StringLiteral*>(format_expr);
+                if (!format_literal) format_literal = dynamic_cast<const nodes::FormatLiteral*>(format_expr);
+                if (!format_literal)
+                    if (const auto* primary = dynamic_cast<const nodes::PrimaryExpr*>(format_expr))
+                    {
+                        format_literal = dynamic_cast<const nodes::StringLiteral*>(primary->value.get());
+                        if (!format_literal)
+                            format_literal = dynamic_cast<const nodes::FormatLiteral*>(primary->value.get());
+                    }
+                if (!schema || !format_literal)
+                {
+                    ctx.Error("bytegen não conseguiu obter as regras e a string literal de format tipado");
+                    return std::nullopt;
+                }
+                std::string text = format_literal->value;
+                if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+                    text = text.substr(1, text.size() - 2);
+                for (std::size_t cursor = 0; cursor < text.size();)
+                {
+                    if (text[cursor] != '%')
+                    {
+                        ++cursor;
+                        continue;
+                    }
+                    const nodes::TypedefDecl::Rule* found = nullptr;
+                    std::string found_key;
+                    for (const auto& rule : schema->format_rules)
+                    {
+                        std::string key = rule.specifier;
+                        if (key.size() >= 2 && key.front() == '"' && key.back() == '"')
+                            key = key.substr(1, key.size() - 2);
+                        if (key.size() > found_key.size() && text.compare(cursor, key.size(), key) == 0)
+                        {
+                            found = &rule;
+                            found_key = std::move(key);
+                        }
+                    }
+                    if (!found || !found->type)
+                    {
+                        ctx.Error("especificador sem tipo no format tipado durante a geração de código");
+                        return std::nullopt;
+                    }
+                    format_types.push_back(ctx.types.From_Type(*found->type));
+                    cursor += found_key.size();
+                }
+                if (format_types.size() != extra_args.size())
+                {
+                    ctx.Error("quantidade de argumentos incompatível com o format tipado durante a geração");
+                    return std::nullopt;
+                }
+                expected_format_types = &format_types;
+            }
+            std::optional<Value> pack = Pack_Varargs(extra_args, expected_format_types);
             if (!pack)
             {
                 return std::nullopt;

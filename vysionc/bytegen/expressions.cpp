@@ -1621,8 +1621,7 @@ namespace vysionc
             }
             if (dynamic_cast<const nodes::FormatLiteral*>(&literal))
             {
-                __Fn.Ctx().Error("literal de ponto flutuante ou formato ainda não suportado");
-                return std::nullopt;
+                return String_Literal(literal.value);
             }
             // Simple identifier.
             return Load_Variable(literal.value, literal);
