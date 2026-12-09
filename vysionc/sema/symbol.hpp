@@ -54,6 +54,10 @@ namespace vysionc
         // Classes base já resolvidas (preenchido pelo vínculo de herança).
         std::vector<const Symbol*> bases;
 
+        // Classes e funcoes autorizadas por declaracoes friend desta classe.
+        mutable std::vector<const Symbol*> friend_classes;
+        mutable std::vector<const Symbol*> friend_functions;
+
         // Namespace: a name with members but not a type (e.g. the built-in system).
         bool Is_Namespace() const;
         bool Is_Type() const;

@@ -497,6 +497,12 @@ namespace vysionc
         {
             pos++;
         }
+        // Field qualifiers are parsed by the AST transformer; skip them here so
+        // the declaration shape can still be recognized.
+        while(ParserStatement::Is(T, pos, LexerIds::VOLATILE))
+        {
+            pos++;
+        }
 
         int member_end = -1;
         if(ParserDecls::StaticClassDecl(T, pos, member_end) ||

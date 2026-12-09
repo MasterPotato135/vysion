@@ -546,7 +546,31 @@ namespace vysionc
         decl->id = vysionc::AstIds::TEMPLATE_DECL;
         while(true)
         {
-            auto param = Node_Cast<nodes::item>(Transform_Parameter());
+            std::unique_ptr<nodes::item> param;
+            if(Check_Token(LexerIds::UNKNOWN) &&
+               (ParserStatement::Is(__tokens, __Cursor + 1, LexerIds::COMMA) ||
+                ParserStatement::Is(__tokens, __Cursor + 1, LexerIds::OP_GREATER) ||
+                ParserStatement::Is(__tokens, __Cursor + 1, LexerIds::OP_ASSIGN)))
+            {
+                param = std::make_unique<nodes::item>();
+                param->id = vysionc::AstIds::PARAMETER;
+                param->name = Current_Token().lex;
+                param->is_template_type_parameter = true;
+                Advance_Token();
+                if(Match_Token(LexerIds::OP_ASSIGN))
+                {
+                    param->default_type = Node_Cast<nodes::Type>(Transform_Type());
+                    if(!param->default_type)
+                    {
+                        __Cursor = start;
+                        return nullptr;
+                    }
+                }
+            }
+            else
+            {
+                param = Node_Cast<nodes::item>(Transform_Parameter());
+            }
             if(!param)
             {
                 __Cursor = start;

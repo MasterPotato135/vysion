@@ -142,8 +142,7 @@ namespace vysionc
             TypeLayout generator_yield_layout = return_layout;
             if (function.is_yield)
             {
-                if (!generator_yield_layout.Is_Scalar() || generator_yield_layout.klass == ValueClass::Float ||
-                    generator_yield_layout.size > 8)
+                if (!generator_yield_layout.Is_Scalar() || generator_yield_layout.size > 8)
                 {
                     __Context.Error("funções yield no backend Windows x86-64 exigem valores inteiros escalares "
                                     "de até 64 bits ou ponteiros: " + function.name);
@@ -262,7 +261,7 @@ namespace vysionc
             const uint32_t shift = has_receiver ? 1 : 0;
             if (has_receiver)
             {
-                if (is_async || is_yield)
+                if (is_async)
                 {
                     __Context.Error("métodos async/yield de instância ainda não suportados: " + name);
                     return false;
@@ -277,7 +276,15 @@ namespace vysionc
                 TypeInfo self_type = TypeInfo::Class(receiver_owner);
                 uint32_t self_offset = fn.Frame().Allocate(self_layout.size, self_layout.align);
                 fn.Locals().Declare("this", self_offset, self_layout, self_type);
-                __Context.emitter.Emit(opcodes::arg, {Operand::Register(self_reg), Operand::Word(0)});
+                if(is_yield)
+                {
+                    __Context.emitter.Emit(opcodes::generator_arg,
+                                           {Operand::Register(self_reg), Operand::Word(0)});
+                }
+                else
+                {
+                    __Context.emitter.Emit(opcodes::arg, {Operand::Register(self_reg), Operand::Word(0)});
+                }
                 __Context.emitter.Emit(opcodes::storelocal, {Operand::Word(self_offset), Operand::Register(self_reg)});
                 fn.Locals().Find("this")->is_initialized = true;
             }
@@ -299,6 +306,8 @@ namespace vysionc
                     Reg work = Register_For_Layout(pointer, Column::Next);
                     FunctionState::VargsSlots slots;
                     slots.name = parameter.name;
+                    slots.typed = parameter.t != nullptr;
+                    slots.element_type = parameter.t ? __Context.types.From_Type(*parameter.t) : TypeInfo::Unknown();
                     slots.pack = fn.Frame().Allocate(8, 8);
                     slots.cursor = fn.Frame().Allocate(8, 8);
                     slots.index = fn.Frame().Allocate(8, 8);
@@ -318,8 +327,7 @@ namespace vysionc
 
                 bool mut_atomic = is_async && parameter.is_mut &&
                                   type.is_atomic && type.atomic_value;
-                if (is_yield && (parameter.is_mut || !layout.Is_Scalar() ||
-                                          layout.klass == ValueClass::Float || layout.size > 8))
+                if (is_yield && (parameter.is_mut || !layout.Is_Scalar() || layout.size > 8))
                 {
                     __Context.Error("parâmetro yield ainda não suportado: " + parameter.name);
                     return false;
@@ -346,7 +354,7 @@ namespace vysionc
                 if (is_yield)
                 {
                     __Context.emitter.Emit(opcodes::generator_arg,
-                                           {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i))});
+                                           {Operand::Register(reg), Operand::Word(static_cast<uint32_t>(i) + shift)});
                 }
                 else if (is_async)
                 {

@@ -84,7 +84,7 @@ namespace vysionc
                 set({opcodes::obj_new}, {R, I});
 
                 // Arrays and iterators
-                set({opcodes::newarr}, {R, T, R});
+                set({opcodes::newarr}, {R, T, R, R, W});
                 set({opcodes::delarr, opcodes::iter_free}, {R});
                 set({opcodes::arrlen, opcodes::arrcopy, opcodes::arrresize, opcodes::arrtype}, {R, R});
                 set({opcodes::arrget, opcodes::arrset}, {R, R, R});

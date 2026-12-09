@@ -67,6 +67,8 @@ namespace vysionc
             std::unique_ptr<Type> t;
             bool is_mut = false;
             bool is_varg = false;
+            bool is_template_type_parameter = false;
+            std::unique_ptr<Type> default_type;
             std::unique_ptr<Expr> default_value;
         };
 
@@ -637,6 +639,8 @@ namespace vysionc
 
             // True for 'static' fields: one value shared by all instances of the class.
             bool is_static = false;
+            // Volatile fields must keep each source-level read and write observable.
+            bool is_volatile = false;
             std::string name = "";
             std::unique_ptr<Type> type;
             std::unique_ptr<Expr> init;

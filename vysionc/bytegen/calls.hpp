@@ -31,6 +31,9 @@ std::optional<Value> Call_Constructor(LabelId label, const nodes::ConstructorDec
                                                const std::vector<const nodes::Expr*>& args,
                                                const nodes::node& origin,
                                                const Value* receiver = nullptr);
+            std::optional<Value> Call_Module_Function(const Value& module, const std::string& symbol_name,
+                                                      const nodes::FuncDecl* declaration,
+                                                      const std::vector<const nodes::Expr*>& args);
 
             // Built-in syscall (system.<name>): each argument goes to the register the
             // documentation assigns to it, and the result is read from its result register.
@@ -46,7 +49,8 @@ std::optional<Value> Call_Constructor(LabelId label, const nodes::ConstructorDec
             std::optional<Value> Call_Async_Function(const Symbol& target, const nodes::FuncDecl& declaration,
                                                      const std::vector<const nodes::Expr*>& args);
             std::optional<Value> Call_Generator_Function(const Symbol& target, const nodes::FuncDecl& declaration,
-                                                         const std::vector<const nodes::Expr*>& args);
+                                                         const std::vector<const nodes::Expr*>& args,
+                                                         const Value* receiver = nullptr);
             // types/boxed_slots are optional: when given, member values passed to union parameters are boxed,
             // and the frame slots that keep the boxes are reported so the caller can release them after the call.
             std::optional<std::vector<Value>> Evaluate_Arguments(const std::vector<const nodes::Expr*>& args,

@@ -56,7 +56,7 @@ namespace vysionc
                     continue;
                 }
 
-                if (!local->type.is_promise && !Is_Managed_Char_Array(local->type) && !local->owns_instance)
+                if (!local->type.is_promise && !Is_Managed_Array(local->type) && !local->owns_instance)
                 {
                     continue;
                 }
@@ -483,6 +483,7 @@ namespace vysionc
                 uint32_t handle_offset = __Fn.Frame().Allocate(8, 8);
                 uint32_t value_offset = __Fn.Frame().Allocate(layout.size, layout.align);
                 LocalVariable& local = __Fn.Locals().Declare(variable.name, value_offset, layout, type);
+                local.is_volatile = variable.is_volatile;
                 if (const auto* text = dynamic_cast<const nodes::StringLiteral*>(variable.init.get()))
                     local.constant_string_literal = text->value;
                 local.is_generator_binding = true;
@@ -518,7 +519,7 @@ namespace vysionc
                     return false;
                 }
                 uint32_t offset = __Fn.Frame().Allocate(value->layout.size, value->layout.align);
-                __Fn.Locals().Declare(variable.name, offset, value->layout, value->type);
+                __Fn.Locals().Declare(variable.name, offset, value->layout, value->type).is_volatile = variable.is_volatile;
 __Fn.Locals().Find(variable.name)->owns_instance = Is_Managed_Instance(value->type);
                 bool ok = __Expr.Store_Variable(variable.name, *value, variable);
                 __Expr.Release(*value);
@@ -534,7 +535,7 @@ __Fn.Locals().Find(variable.name)->owns_instance = Is_Managed_Instance(value->ty
             }
 
             uint32_t offset = __Fn.Frame().Allocate(layout.size, layout.align);
-            __Fn.Locals().Declare(variable.name, offset, layout, type);
+            __Fn.Locals().Declare(variable.name, offset, layout, type).is_volatile = variable.is_volatile;
             if (LocalVariable* local = __Fn.Locals().Find(variable.name))
                 if (type.is_const)
                     if (const auto* text = dynamic_cast<const nodes::StringLiteral*>(variable.init.get()))

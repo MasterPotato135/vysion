@@ -47,6 +47,8 @@ namespace vysionc
             struct VargsSlots
             {
                 std::string name;
+                TypeInfo element_type;
+                bool typed = false;
                 uint32_t pack = 0;
                 uint32_t cursor = 0;
                 uint32_t index = 0;

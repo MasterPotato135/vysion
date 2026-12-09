@@ -88,6 +88,11 @@ namespace vysionc
             member->access = access->access;
             member->has_access = true;
         }
+        bool leading_volatile = false;
+        while(Match_Token(LexerIds::VOLATILE))
+        {
+            leading_volatile = true;
+        }
         int body_start = __Cursor;
 
         using Rule = std::unique_ptr<nodes::node> (Ast_func::*)();
@@ -114,6 +119,10 @@ namespace vysionc
                 if(leading_static && inner->id == vysionc::AstIds::FIELD_DECL)
                 {
                     static_cast<nodes::FieldDecl&>(*inner).is_static = true;
+                }
+                if(leading_volatile && inner->id == vysionc::AstIds::FIELD_DECL)
+                {
+                    static_cast<nodes::FieldDecl&>(*inner).is_volatile = true;
                 }
                 else if(leading_static && inner->id == vysionc::AstIds::FUNC_DECL)
                 {

@@ -1,10 +1,29 @@
 #include <sema/validator.hpp>
+#include <functional>
 #include <set>
 
 namespace vysionc
 {
     namespace
     {
+        bool Same_Type(const nodes::Type* left, const nodes::Type* right)
+        {
+            if(left == nullptr || right == nullptr)
+                return left == right;
+            if(left->base != right->base || left->pointers != right->pointers ||
+               left->references != right->references || left->arrays != right->arrays ||
+               left->is_const != right->is_const || left->args.size() != right->args.size())
+                return false;
+            if(static_cast<bool>(left->name) != static_cast<bool>(right->name))
+                return false;
+            if(left->name && left->name->Names != right->name->Names)
+                return false;
+            for(std::size_t i = 0; i < left->args.size(); ++i)
+                if(!Same_Type(left->args[i].get(), right->args[i].get()))
+                    return false;
+            return true;
+        }
+
         bool Reaches(const Symbol& from, const Symbol& target, std::set<const Symbol*>& visited)
         {
             for(const Symbol* base : from.bases)
@@ -246,6 +265,54 @@ namespace vysionc
             return;
         }
 
+        std::set<const Symbol*> checked_interfaces;
+        std::set<std::string> checked_signatures;
+        std::function<void(const Symbol&)> validate_interface = [&](const Symbol& iface) {
+            if(!checked_interfaces.insert(&iface).second || !iface.declaration ||
+               iface.declaration->id != vysionc::AstIds::INTERFACE_DECL)
+                return;
+            const auto& interface_decl = static_cast<const nodes::InterfaceDecl&>(*iface.declaration);
+            if(interface_decl.body && interface_decl.body->id == vysionc::AstIds::INTERFACE_BODY)
+            {
+                const auto& interface_body = static_cast<const nodes::InterfaceBody&>(*interface_decl.body);
+                for(const auto& required : interface_body.signatures)
+                {
+                    if(!required)
+                        continue;
+                    const Symbol* expected = __Resolver.Symbol_Of(required.get());
+                    std::vector<Symbol*> candidates = __Resolver.Find_Members(cls, required->name);
+                    bool implemented = false;
+                    for(const Symbol* candidate : candidates)
+                    {
+                        const nodes::FuncDecl* method = candidate ? candidate->Function() : nullptr;
+                        if(!method || !candidate->owner ||
+                           candidate->owner->kind == vysionc::AstIds::INTERFACE_DECL)
+                            continue;
+                        if(expected && candidate->signature == expected->signature &&
+                           Same_Type(method->return_type.get(), required->return_type.get()))
+                        {
+                            implemented = true;
+                            break;
+                        }
+                    }
+                    std::string key = required->name + (expected ? expected->signature : std::string());
+                    if(!implemented && checked_signatures.insert(key).second)
+                    {
+                        __Diagnostics.Report(Severity::Error, DiagnosticKind::INVALID_INTERFACE,
+                                             decl, required->name,
+                                             "A classe '" + cls.name + "' nÃ£o implementa " + iface.name +
+                                                 "::" + required->name + " com a assinatura declarada.");
+                    }
+                }
+            }
+            for(const Symbol* base : iface.bases)
+                if(base && base->kind == vysionc::AstIds::INTERFACE_DECL)
+                    validate_interface(*base);
+        };
+        for(const Symbol* base : cls.bases)
+            if(base && base->kind == vysionc::AstIds::INTERFACE_DECL)
+                validate_interface(*base);
+
         int destructors = 0;
         for(const auto& member : decl->body->members)
         {
@@ -313,6 +380,13 @@ namespace vysionc
                 const nodes::FuncDecl* base_method = inherited->Function();
                 if(!base_method || found)
                 {
+                    continue;
+                }
+
+                if(inherited->owner && inherited->owner->kind == vysionc::AstIds::INTERFACE_DECL)
+                {
+                    // Interface signatures are contracts, not virtual class methods.
+                    found = true;
                     continue;
                 }
 

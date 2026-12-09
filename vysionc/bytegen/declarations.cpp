@@ -95,6 +95,7 @@ namespace vysionc
             info.data_offset = offset;
             info.layout = layout;
             info.mangled = ctx.mangler.Variable(scope, variable.name);
+            info.is_volatile = variable.is_volatile;
             return true;
         }
 
@@ -192,8 +193,9 @@ namespace vysionc
             info.data_offset = offset;
             info.layout = layout;
             info.mangled = mangled;
+            info.is_volatile = field.is_volatile;
             if(ctx.mangler.Current_Mode() == NameMangler::Mode::KeepNames && symbol->owner &&
-               symbol->owner->is_public && symbol->access == LexerIds::PUBLIC && field.is_static)
+               symbol->access == LexerIds::PUBLIC && field.is_static)
             {
                 if(!__Context.Add_Data_Export(field.name, offset)) return false;
             }
@@ -251,8 +253,7 @@ namespace vysionc
                         ok = false;
                     }
                     else if(__Context.mangler.Current_Mode() == NameMangler::Mode::KeepNames && klass &&
-                            klass->is_public && class_member->has_access &&
-                            class_member->access == LexerIds::PUBLIC && function->is_static)
+                            class_member->has_access && class_member->access == LexerIds::PUBLIC)
                     {
                         const Symbol* symbol = __Context.resolver.Symbol_Of(function);
                         if(symbol == nullptr ||

@@ -82,12 +82,7 @@ namespace vysionc
             }
             if (declaration->is_yield)
             {
-                if (is_method)
-                {
-                    ctx.Error("funções yield de instância ainda não suportadas: " + target.name);
-                    return std::nullopt;
-                }
-                return Call_Generator_Function(target, *declaration, args);
+                return Call_Generator_Function(target, *declaration, args, receiver);
             }
             if (!declaration->params.empty() && declaration->params.back() && declaration->params.back()->is_varg)
             {
@@ -174,6 +169,99 @@ namespace vysionc
             return Collect_Result(Layout_Of(return_type), return_type, saved, Column::Main);
         }
 
+        std::optional<Value> CallGen::Call_Module_Function(const Value& module, const std::string& symbol_name,
+                                                           const nodes::FuncDecl* declaration,
+                                                           const std::vector<const nodes::Expr*>& args)
+        {
+            Context& ctx = __Fn.Ctx();
+            std::vector<TypeLayout> expected;
+            std::vector<TypeInfo> parameter_types;
+            if(declaration)
+            {
+                if(args.size() != declaration->params.size())
+                {
+                    ctx.Error("quantidade de argumentos incompatível com a interface do módulo: " + symbol_name);
+                    return std::nullopt;
+                }
+                for(const auto& parameter : declaration->params)
+                {
+                    if(!parameter || !parameter->t)
+                    {
+                        ctx.Error("parâmetro sem tipo na interface do módulo: " + symbol_name);
+                        return std::nullopt;
+                    }
+                    TypeInfo type = ctx.types.From_Type(*parameter->t);
+                    expected.push_back(Layout_Of(type));
+                    parameter_types.push_back(type);
+                }
+            }
+
+            std::vector<uint32_t> boxed_slots;
+            std::optional<std::vector<Value>> evaluated =
+                Evaluate_Arguments(args, expected, declaration ? &parameter_types : nullptr, &boxed_slots);
+            if(!evaluated)
+            {
+                return std::nullopt;
+            }
+            std::optional<Value> name = __Expr.Module_Symbol_Name(symbol_name);
+            TypeInfo pointer_type = TypeInfo::Primitive(LexerIds::VOID);
+            pointer_type.pointers = 1;
+            std::optional<Value> target = __Expr.Acquire_Value(pointer_type, Pointer_Layout());
+            if(!name || !target)
+            {
+                if(name) __Expr.Release(*name);
+                if(target) __Expr.Release(*target);
+                for(Value& value : *evaluated) __Expr.Release(value);
+                return std::nullopt;
+            }
+
+            std::vector<Reg> saved = Save_Temporaries(*evaluated);
+            for(Value& value : *evaluated)
+            {
+                __Fn.Emit().Emit(opcodes::push, {Operand::Register(value.reg)});
+                // The callee receives the value's ownership, as in a direct call.
+                value.owns_managed_reference = false;
+                __Expr.Release(value);
+            }
+
+            __Fn.Emit().Emit(opcodes::module_getproc,
+                             {Operand::Register(target->reg), Operand::Register(module.reg),
+                              Operand::Register(name->reg)});
+            LabelId resolved = ctx.labels.Create("module.call.resolved");
+            __Fn.Emit().Emit(opcodes::test, {Operand::Register(target->reg)});
+            __Fn.Emit().Emit(opcodes::jnz, {Operand::Label(resolved)});
+            __Fn.Emit().Emit(opcodes::movi, {Operand::Register(target->reg), Operand::Immediate(1)});
+            __Fn.Emit().Emit(opcodes::exit, {Operand::Register(target->reg)});
+            __Fn.Emit().Bind(resolved);
+            __Fn.Emit().Emit(opcodes::callr, {Operand::Register(target->reg)});
+            if(!args.empty())
+            {
+                __Fn.Emit().Emit(opcodes::stackfree,
+                                 {Operand::Word(static_cast<uint32_t>(args.size() * kSlotBytes))});
+            }
+
+            for(uint32_t slot : boxed_slots)
+            {
+                std::optional<Value> box = __Expr.Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                                Primitive_Layout(LexerIds::ULONG));
+                if(!box)
+                {
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::loadlocal, {Operand::Register(box->reg), Operand::Word(slot)});
+                __Fn.Emit().Emit(opcodes::managed_release, {Operand::Register(box->reg)});
+                __Expr.Release(*box);
+            }
+
+            TypeInfo return_type = declaration && declaration->return_type
+                                       ? ctx.types.From_Type(*declaration->return_type)
+                                       : TypeInfo::Primitive(LexerIds::VOID);
+            std::optional<Value> result = Collect_Result(Layout_Of(return_type), return_type, saved, Column::Main);
+            if(name) __Expr.Release(*name);
+            if(target) __Expr.Release(*target);
+            return result;
+        }
+
         std::optional<Value> CallGen::Call_Constructor(LabelId label, const nodes::ConstructorDecl* declaration,
                                                const std::vector<std::unique_ptr<nodes::Expr>>& args,
                                                const Value& receiver)
@@ -235,7 +323,8 @@ namespace vysionc
 
 std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                                                               const nodes::FuncDecl& declaration,
-                                                              const std::vector<const nodes::Expr*>& args)
+                                                              const std::vector<const nodes::Expr*>& args,
+                                                              const Value* receiver)
         {
             Context& ctx = __Fn.Ctx();
             if (args.size() > declaration.params.size())
@@ -251,7 +340,7 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                 const nodes::item& parameter = *declaration.params[i];
                 TypeInfo type = parameter.t ? ctx.types.From_Type(*parameter.t) : TypeInfo::Unknown();
                 TypeLayout layout = Layout_Of(type);
-                if (!layout.Is_Scalar() || layout.klass == ValueClass::Float || layout.size > 8 ||
+                if (!layout.Is_Scalar() || layout.size > 8 ||
                     type.is_promise || type.is_generator || parameter.is_mut)
                 {
                     ctx.Error("tipo do parâmetro '" + parameter.name + "' ainda não é suportado em funções yield");
@@ -273,15 +362,26 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                                    ? ctx.types.From_Type(*declaration.return_type)
                                    : TypeInfo::Unknown();
             TypeLayout yielded_layout = Layout_Of(yielded);
-            if (!yielded_layout.Is_Scalar() || yielded_layout.klass == ValueClass::Float ||
-                yielded_layout.size > 8 || yielded.is_promise || yielded.is_generator)
+            if (!yielded_layout.Is_Scalar() || yielded_layout.size > 8 ||
+                yielded.is_promise || yielded.is_generator)
             {
                 ctx.Error("tipo produzido por yield ainda não é suportado em " + target.name);
                 return std::nullopt;
             }
 
-            std::vector<Reg> saved = Save_Temporaries({});
+            std::vector<Value> kept;
+            if(receiver)
+            {
+                kept.push_back(*receiver);
+            }
+            std::vector<Reg> saved = Save_Temporaries(kept);
             __Fn.Temps().Release_All();
+            std::size_t pushed = 0;
+            if(receiver)
+            {
+                __Fn.Emit().Emit(opcodes::push, {Operand::Register(receiver->reg)});
+                ++pushed;
+            }
             for (std::size_t i = 0; i < all.size(); ++i)
             {
                 std::optional<Value> value = __Expr.Generate(*all[i]);
@@ -294,6 +394,7 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                     return std::nullopt;
                 }
                 __Fn.Emit().Emit(opcodes::push, {Operand::Register(value->reg)});
+                ++pushed;
                 __Expr.Release(*value);
             }
 
@@ -310,11 +411,10 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
             generator->owns_managed_reference = true;
             __Fn.Emit().Emit(opcodes::generator_create,
                              {Operand::Register(generator->reg), Operand::Label(ctx.Function_Label(target)),
-                              Operand::Word(static_cast<uint32_t>(all.size()))});
-            if (!all.empty())
+                              Operand::Word(static_cast<uint32_t>(pushed))});
+            if (pushed != 0)
             {
-                __Fn.Emit().Emit(opcodes::stackfree,
-                                 {Operand::Word(static_cast<uint32_t>(all.size() * kSlotBytes))});
+                __Fn.Emit().Emit(opcodes::stackfree, {Operand::Word(static_cast<uint32_t>(pushed * kSlotBytes))});
             }
             for (auto it = saved.rbegin(); it != saved.rend(); ++it)
             {
@@ -425,7 +525,7 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                 if (parameter.t)
                 {
                     TypeInfo parameter_type = ctx.types.From_Type(*parameter.t);
-                    if (parameter_type.is_promise || Is_Managed_Char_Array(parameter_type))
+                    if (parameter_type.is_promise || Is_Managed_Array(parameter_type))
                     {
                         value->owns_managed_reference = false;
                     }
@@ -750,7 +850,7 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
             Value value;
             value.type = result_type;
             value.layout = result;
-            value.owns_managed_reference = result_type.is_promise || Is_Managed_Char_Array(result_type) ||
+            value.owns_managed_reference = result_type.is_promise || Is_Managed_Array(result_type) ||
                                            Is_Managed_Instance(result_type);
 
             if (result.Is_Void() || result.size == 0)
@@ -968,6 +1068,11 @@ namespace vysionc
                     ctx.Error("quantidade de argumentos incompatível com o format tipado durante a geração");
                     return std::nullopt;
                 }
+                expected_format_types = &format_types;
+            }
+            else if(varg.t)
+            {
+                format_types.assign(extra_args.size(), ctx.types.From_Type(*varg.t));
                 expected_format_types = &format_types;
             }
             std::optional<Value> pack = Pack_Varargs(extra_args, expected_format_types);

@@ -36,7 +36,7 @@ namespace vysionc
         TypeLayout Primitive_Layout(LexerIds id);
         TypeLayout Pointer_Layout();
         TypeLayout Layout_Of(const TypeInfo& type);
-        bool Is_Managed_Char_Array(const TypeInfo& type);
+        bool Is_Managed_Array(const TypeInfo& type);
         // A class instance held by a managed reference (not a pointer, array or reference).
         bool Is_Managed_Instance(const TypeInfo& type);
 

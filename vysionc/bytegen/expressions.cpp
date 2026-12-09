@@ -417,6 +417,28 @@ namespace vysionc
             }
             if (const auto* typeid_expr = dynamic_cast<const nodes::TypeidExpr*>(&expr))
             {
+                if(typeid_expr->expr)
+                {
+                    const auto* postfix = dynamic_cast<const nodes::PostfixExpr*>(typeid_expr->expr.get());
+                    std::string name;
+                    const FunctionState::VargsSlots* vargs = __Fn.Vargs();
+                    if(postfix && postfix->parts.size() == 1 && postfix->primary &&
+                       Simple_Name(*postfix->primary, name) && vargs && vargs->name == name)
+                    {
+                        if(const auto* index = dynamic_cast<const nodes::IndexExpr*>(postfix->parts[0].get()))
+                        {
+                            return Vargs_Index(name, *index->index, true);
+                        }
+                    }
+                    std::optional<Value> value = Generate(*typeid_expr->expr);
+                    if(!value)
+                    {
+                        return std::nullopt;
+                    }
+                    TypeInfo type = value->type;
+                    Release(*value);
+                    return Typeid_Of(type);
+                }
                 if (!typeid_expr->type)
                 {
                     __Fn.Ctx().Error("typeid sem tipo ainda não suportado pelo gerador de bytecode");
@@ -437,10 +459,21 @@ namespace vysionc
             }
             if (const auto* created = dynamic_cast<const nodes::NewExpr*>(&expr))
             {
-                if (!created->is_array)
+                if(created->is_array)
+                {
+                    return New_Array(*created);
+                }
+                if(!created->type)
+                {
+                    __Fn.Ctx().Error("new sem tipo");
+                    return std::nullopt;
+                }
+                TypeInfo created_type = __Fn.Ctx().types.From_Type(*created->type);
+                if(created_type.klass)
                 {
                     return New_Object(*created);
                 }
+                return New_Literal(*created);
             }
             __Fn.Ctx().Error("expressão ainda não suportada pelo gerador de bytecode");
             return std::nullopt;
@@ -767,6 +800,204 @@ namespace vysionc
             return nullptr;
         }
 
+        std::optional<Value> ExpressionGen::New_Array(const nodes::NewExpr& expr)
+        {
+            Context& ctx = __Fn.Ctx();
+            if(!expr.type)
+            {
+                ctx.Error("new array sem tipo de elemento");
+                return std::nullopt;
+            }
+            TypeInfo declared_type = ctx.types.From_Type(*expr.type);
+            const bool declared_array = !expr.is_array && declared_type.arrays == 1;
+            TypeInfo element_type = declared_type;
+            if(declared_array)
+            {
+                --element_type.arrays;
+            }
+            if(element_type.is_unknown || element_type.Is_Void() || element_type.arrays != 0 ||
+               element_type.pointers != 0 || element_type.references != 0 || element_type.is_atomic)
+            {
+                ctx.Error("tipo de elemento ainda nÃ£o suportado em construtor de array");
+                return std::nullopt;
+            }
+            TypeLayout element_layout = Layout_Of(element_type);
+            if(!element_layout.Is_Scalar() || element_layout.size == 0 || element_layout.size > 8)
+            {
+                ctx.Error("construtor de array exige elemento escalar de atÃ© 8 bytes");
+                return std::nullopt;
+            }
+
+            const nodes::StringLiteral* literal = dynamic_cast<const nodes::StringLiteral*>(expr.init.get());
+            if(!literal && declared_array && expr.args.size() == 1)
+            {
+                literal = dynamic_cast<const nodes::StringLiteral*>(expr.args.front().get());
+            }
+            if(expr.init && (!literal || element_type.base != LexerIds::CHAR))
+            {
+                ctx.Error("inicializador de array gerado ainda exige literal string e elemento char");
+                return std::nullopt;
+            }
+            std::string decoded;
+            if(literal)
+            {
+                std::string text = literal->value;
+                if(text.size() >= 2 && text.front() == '"' && text.back() == '"')
+                    text = text.substr(1, text.size() - 2);
+                decoded = Unescape(text);
+            }
+
+            std::optional<Value> count;
+            if(expr.is_auto_size || (declared_array && literal && !expr.size))
+            {
+                if(!literal)
+                {
+                    ctx.Error("new T[auto] exige um literal string para gerar o tamanho do array");
+                    return std::nullopt;
+                }
+                count = Immediate(static_cast<int64_t>(decoded.size()), TypeInfo::Primitive(LexerIds::ULONG));
+            }
+            else if(expr.size)
+            {
+                count = Generate(*expr.size);
+                if(count && count->layout.is_signed)
+                {
+                    std::optional<Value> check = Acquire_Value(TypeInfo::Primitive(LexerIds::BOOLEAN),
+                                                               Primitive_Layout(LexerIds::BOOLEAN));
+                    std::optional<Value> zero = Immediate(0, count->type);
+                    if(!check || !zero)
+                    {
+                        if(check) Release(*check);
+                        if(zero) Release(*zero);
+                        Release(*count);
+                        return std::nullopt;
+                    }
+                    __Fn.Emit().Emit(opcodes::mov, {Operand::Register(check->reg), Operand::Register(count->reg)});
+                    __Fn.Emit().Emit(opcodes::cmplt, {Operand::Register(check->reg), Operand::Register(zero->reg)});
+                    __Fn.Emit().Emit(opcodes::test, {Operand::Register(check->reg)});
+                    LabelId valid_size = ctx.labels.Create("array.size.nonnegative");
+                    __Fn.Emit().Emit(opcodes::jz, {Operand::Label(valid_size)});
+                    __Fn.Emit().Emit(opcodes::movi, {Operand::Register(check->reg), Operand::Immediate(1)});
+                    __Fn.Emit().Emit(opcodes::exit, {Operand::Register(check->reg)});
+                    __Fn.Emit().Bind(valid_size);
+                    Release(*zero);
+                    Release(*check);
+                }
+                if(count)
+                    count = Convert(std::move(*count), Primitive_Layout(LexerIds::ULONG));
+            }
+            else if(declared_array && expr.args.empty())
+            {
+                count = Immediate(0, TypeInfo::Primitive(LexerIds::ULONG));
+            }
+            else
+            {
+                ctx.Error("construtor new T[] sem tamanho");
+                return std::nullopt;
+            }
+            if(!count)
+                return std::nullopt;
+
+            if(literal && !expr.is_auto_size && expr.size)
+            {
+                int64_t requested = 0;
+                if(Constant_Integer(*expr.size, requested) && requested < static_cast<int64_t>(decoded.size()))
+                {
+                    Release(*count);
+                    ctx.Error("o tamanho do array nÃ£o comporta o literal inicializador");
+                    return std::nullopt;
+                }
+            }
+
+            std::optional<Value> source;
+            if(literal)
+            {
+                source = String_Literal(literal->value);
+                if(!source)
+                {
+                    Release(*count);
+                    return std::nullopt;
+                }
+            }
+            else
+            {
+                source = Immediate(0, TypeInfo::Primitive(LexerIds::ULONG));
+                if(!source)
+                {
+                    Release(*count);
+                    return std::nullopt;
+                }
+            }
+
+            std::optional<Value> result = Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG), Pointer_Layout());
+            if(!result)
+            {
+                Release(*count);
+                Release(*source);
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::newarr,
+                             {Operand::Register(result->reg), Operand::Type(element_layout.size),
+                              Operand::Register(count->reg), Operand::Register(source->reg),
+                              Operand::Word(literal ? static_cast<uint32_t>(decoded.size() + 1) : 0)});
+            Release(*count);
+            Release(*source);
+
+            TypeInfo array_type = element_type;
+            ++array_type.arrays;
+            result->type = array_type;
+            result->layout = Pointer_Layout();
+            result->owns_managed_reference = true;
+            return result;
+        }
+
+        std::optional<Value> ExpressionGen::New_Literal(const nodes::NewExpr& expr)
+        {
+            Context& ctx = __Fn.Ctx();
+            if(!expr.type)
+            {
+                ctx.Error("new literal sem tipo");
+                return std::nullopt;
+            }
+
+            TypeInfo type = ctx.types.From_Type(*expr.type);
+            if(type.arrays == 1 && type.base == LexerIds::CHAR && !type.klass)
+            {
+                return New_Array(expr);
+            }
+            if(type.is_unknown || type.arrays != 0 || type.pointers != 0 || type.references != 0 ||
+               (!type.Is_Integral() && !type.Is_Boolean()))
+            {
+                ctx.Error("new com inicializador só é suportado para tipos escalares inteiros e booleanos");
+                return std::nullopt;
+            }
+            if(expr.args.size() > 1)
+            {
+                ctx.Error("new de tipo literal aceita no máximo um valor inicial");
+                return std::nullopt;
+            }
+
+            TypeLayout layout = Layout_Of(type);
+            if(expr.args.empty())
+            {
+                return Immediate(0, type);
+            }
+
+            std::optional<Value> initial = Generate(*expr.args.front());
+            if(!initial)
+            {
+                return std::nullopt;
+            }
+            std::optional<Value> converted = Convert(*initial, layout);
+            if(!converted)
+            {
+                return std::nullopt;
+            }
+            converted->type = type;
+            converted->layout = layout;
+            return converted;
+        }
+
         std::optional<Value> ExpressionGen::New_Object(const nodes::NewExpr& expr)
         {
             Context& ctx = __Fn.Ctx();
@@ -803,14 +1034,70 @@ namespace vysionc
             {
                 constructors = type.klass->body->Find_Local("<constructor>");
             }
-            const Symbol* constructor = Select_Constructor(constructors, expr.args.size());
-            if (!constructors.empty() && constructor == nullptr)
+
+            bool implicit_copy = false;
+            const nodes::Expr* copy_argument = nullptr;
+            if(expr.args.size() == 1)
+            {
+                std::string argument_name;
+                TypeInfo argument_type;
+                if(Simple_Name(*expr.args.front(), argument_name))
+                {
+                    if(LocalVariable* local = __Fn.Locals().Find(argument_name))
+                    {
+                        argument_type = local->type;
+                    }
+                    else
+                    {
+                        const Symbol* argument_symbol = nullptr;
+                        if(Find_Global(argument_name, &argument_symbol) && argument_symbol)
+                        {
+                            argument_type = ctx.types.From_Symbol(*argument_symbol);
+                        }
+                    }
+                }
+                else if(const auto* nested_new = dynamic_cast<const nodes::NewExpr*>(expr.args.front().get()))
+                {
+                    if(nested_new->type)
+                    {
+                        argument_type = ctx.types.From_Type(*nested_new->type);
+                    }
+                }
+                if(argument_type.klass == type.klass && argument_type.pointers == 0 && argument_type.arrays == 0)
+                {
+                    implicit_copy = true;
+                    copy_argument = expr.args.front().get();
+                }
+            }
+
+            const Symbol* constructor = implicit_copy ? nullptr : Select_Constructor(constructors, expr.args.size());
+            if(implicit_copy)
+            {
+                for(const Symbol* candidate : constructors)
+                {
+                    if(!candidate || !candidate->declaration)
+                    {
+                        continue;
+                    }
+                    const auto* declaration = static_cast<const nodes::ConstructorDecl*>(candidate->declaration);
+                    if(declaration->params.size() == 1 && declaration->params[0] && declaration->params[0]->t)
+                    {
+                        TypeInfo parameter_type = ctx.types.From_Type(*declaration->params[0]->t);
+                        if(parameter_type.klass == type.klass && parameter_type.pointers == 0 && parameter_type.arrays == 0)
+                        {
+                            constructor = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!constructors.empty() && constructor == nullptr && !implicit_copy)
             {
                 ctx.Error("nenhum construtor de '" + type.klass->name + "' aceita " +
                           std::to_string(expr.args.size()) + " argumento(s)");
                 return std::nullopt;
             }
-            if (constructors.empty() && !expr.args.empty())
+            if (constructors.empty() && !expr.args.empty() && !implicit_copy)
             {
                 ctx.Error("classe sem construtor declarado não aceita argumentos: " + type.klass->name);
                 return std::nullopt;
@@ -833,6 +1120,66 @@ namespace vysionc
                                                  Operand::Register(class_id->reg)});
             Release(*class_id);
 
+            if(implicit_copy && constructor == nullptr && copy_argument)
+            {
+                std::optional<Value> source = Generate(*copy_argument);
+                if(!source)
+                {
+                    return std::nullopt;
+                }
+                if(size > kInstanceHeaderBytes)
+                {
+                    TypeInfo pointer_type = TypeInfo::Primitive(LexerIds::VOID);
+                    pointer_type.pointers = 1;
+                    std::optional<Value> destination_address = Acquire_Value(pointer_type, Pointer_Layout());
+                    std::optional<Value> source_address = Acquire_Value(pointer_type, Pointer_Layout());
+                    std::optional<Value> copy_size = Immediate(size - kInstanceHeaderBytes,
+                                                                TypeInfo::Primitive(LexerIds::ULONG));
+                    if(!destination_address || !source_address || !copy_size)
+                    {
+                        if(destination_address) Release(*destination_address);
+                        if(source_address) Release(*source_address);
+                        if(copy_size) Release(*copy_size);
+                        Release(*source);
+                        return std::nullopt;
+                    }
+                    __Fn.Emit().Emit(opcodes::lea, {Operand::Register(destination_address->reg),
+                                                    Operand::Register(*reg), Operand::Word(kInstanceHeaderBytes)});
+                    __Fn.Emit().Emit(opcodes::lea, {Operand::Register(source_address->reg),
+                                                    Operand::Register(source->reg), Operand::Word(kInstanceHeaderBytes)});
+                    __Fn.Emit().Emit(opcodes::memcpy, {Operand::Register(destination_address->reg),
+                                                       Operand::Register(source_address->reg),
+                                                       Operand::Register(copy_size->reg)});
+                    Release(*destination_address);
+                    Release(*source_address);
+                    Release(*copy_size);
+                }
+                for(const InstanceField& field : fields)
+                {
+                    if(!field.field || !field.field->type)
+                    {
+                        continue;
+                    }
+                    TypeInfo field_type = ctx.types.From_Type(*field.field->type);
+                    if(!field_type.is_promise && !Is_Managed_Array(field_type) && !Is_Managed_Instance(field_type))
+                    {
+                        continue;
+                    }
+                    std::optional<Value> copied_reference = Acquire_Value(field_type, Pointer_Layout());
+                    if(!copied_reference)
+                    {
+                        Release(*source);
+                        return std::nullopt;
+                    }
+                    __Fn.Emit().Emit(opcodes::getfield, {Operand::Register(copied_reference->reg),
+                                                         Operand::Register(source->reg), Operand::Word(field.offset)});
+                    __Fn.Emit().Emit(field_type.is_promise ? opcodes::task_retain : opcodes::managed_retain,
+                                     {Operand::Register(copied_reference->reg)});
+                    Release(*copied_reference);
+                }
+                Release(*source);
+            }
+
             // The new object carries one owned reference, which is transferred to the local that stores it.
             Value result;
             result.reg = *reg;
@@ -841,7 +1188,7 @@ namespace vysionc
             result.owned = true;
             result.owns_managed_reference = true;
 
-            if (constructor != nullptr || has_initializers)
+            if (constructor != nullptr || (has_initializers && !implicit_copy))
             {
                 if (__Calls == nullptr)
                 {
@@ -1026,6 +1373,8 @@ namespace vysionc
                 {
                     return std::nullopt;
                 }
+                // The bytecode keeps volatile reads explicit; the linker currently
+                // lowers every loadlocal directly and has no pass that may fold it.
                 __Fn.Emit().Emit(opcodes::loadlocal,
                                  {Operand::Register(value->reg), Operand::Word(local->frame_offset)});
                 if (local->type.is_promise)
@@ -1033,7 +1382,7 @@ namespace vysionc
                     __Fn.Emit().Emit(opcodes::task_retain, {Operand::Register(value->reg)});
                     value->owns_managed_reference = true;
                 }
-                else if (Is_Managed_Char_Array(local->type) || Is_Managed_Instance(local->type))
+                else if (Is_Managed_Array(local->type) || Is_Managed_Instance(local->type))
                 {
                     __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(value->reg)});
                     value->owns_managed_reference = true;
@@ -1078,7 +1427,7 @@ namespace vysionc
                     __Fn.Emit().Emit(opcodes::task_retain, {Operand::Register(value->reg)});
                     value->owns_managed_reference = true;
                 }
-                else if (Is_Managed_Char_Array(type))
+                else if (Is_Managed_Array(type))
                 {
                     __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(value->reg)});
                     value->owns_managed_reference = true;
@@ -1200,7 +1549,7 @@ namespace vysionc
                     __Fn.Emit().Emit(opcodes::task_release, {Operand::Register(previous->reg)});
                     Release(*previous);
                 }
-                else if ((Is_Managed_Char_Array(local->type) || local->owns_instance) && local->is_initialized)
+                else if ((Is_Managed_Array(local->type) || local->owns_instance) && local->is_initialized)
                 {
                     std::optional<Value> previous = Acquire_Value(local->type, local->layout);
                     if (!previous)
@@ -1212,6 +1561,7 @@ namespace vysionc
                     __Fn.Emit().Emit(opcodes::managed_release, {Operand::Register(previous->reg)});
                     Release(*previous);
                 }
+                // Keep the store in the instruction stream even for volatile locals.
                 __Fn.Emit().Emit(opcodes::storelocal,
                                  {Operand::Word(local->frame_offset), Operand::Register(value.reg)});
                 local->is_initialized = true;
@@ -1245,7 +1595,7 @@ namespace vysionc
                     Release(*address);
                     return true;
                 }
-                if (Is_Managed_Char_Array(type))
+                if (Is_Managed_Array(type))
                 {
                     std::optional<Value> previous = Acquire_Value(type, info->layout);
                     if (!previous)
@@ -1407,25 +1757,43 @@ namespace vysionc
         {
             Context& ctx = __Fn.Ctx();
             TypeInfo type = ctx.types.From_Type(*field.field->type);
-            if (type.is_atomic)
-            {
-                ctx.Error("campo atômico ainda não suportado: " + field.field->name);
-                return std::nullopt;
-            }
-
-            std::optional<Value> value = Acquire_Value(type, field.layout);
+            const bool atomic = type.is_atomic && type.atomic_value;
+            TypeInfo value_type = atomic ? *type.atomic_value : type;
+            TypeLayout value_layout = atomic ? Layout_Of(value_type) : field.layout;
+            std::optional<Value> value = Acquire_Value(value_type, value_layout);
             if (!value)
             {
                 return std::nullopt;
             }
-            __Fn.Emit().Emit(opcodes::getfield, {Operand::Register(value->reg), Operand::Register(receiver.reg),
-                                                 Operand::Word(field.offset)});
+            if (atomic)
+            {
+                std::optional<Value> address = Acquire_Value(TypeInfo::Primitive(LexerIds::VOID), Pointer_Layout());
+                std::optional<Value> offset = Immediate(field.offset, TypeInfo::Primitive(LexerIds::LONG));
+                if (!address || !offset)
+                {
+                    if (address) Release(*address);
+                    if (offset) Release(*offset);
+                    Release(*value);
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::mov, {Operand::Register(address->reg), Operand::Register(receiver.reg)});
+                __Fn.Emit().Emit(opcodes::addx, {Operand::Register(address->reg), Operand::Register(offset->reg)});
+                __Fn.Emit().Emit(opcodes::atomic_loadr,
+                                 {Operand::Register(value->reg), Operand::Register(address->reg)});
+                Release(*address);
+                Release(*offset);
+            }
+            else
+            {
+                __Fn.Emit().Emit(opcodes::getfield, {Operand::Register(value->reg), Operand::Register(receiver.reg),
+                                                     Operand::Word(field.offset)});
+            }
             if (type.is_promise)
             {
                 __Fn.Emit().Emit(opcodes::task_retain, {Operand::Register(value->reg)});
                 value->owns_managed_reference = true;
             }
-            else if (Is_Managed_Char_Array(type) || Is_Managed_Instance(type))
+            else if (Is_Managed_Array(type) || Is_Managed_Instance(type))
             {
                 __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(value->reg)});
                 value->owns_managed_reference = true;
@@ -1440,20 +1808,17 @@ namespace vysionc
         {
             Context& ctx = __Fn.Ctx();
             TypeInfo type = ctx.types.From_Type(*field.field->type);
-            if (type.is_atomic)
-            {
-                ctx.Error("campo atômico ainda não suportado: " + field.field->name);
-                return false;
-            }
-
-            std::optional<Value> converted = Convert(value, field.layout);
+            const bool atomic = type.is_atomic && type.atomic_value;
+            TypeInfo value_type = atomic ? *type.atomic_value : type;
+            TypeLayout value_layout = atomic ? Layout_Of(value_type) : field.layout;
+            std::optional<Value> converted = Convert(value, value_layout);
             if (!converted)
             {
                 return false;
             }
             value = *converted;
 
-            if (type.is_promise || Is_Managed_Char_Array(type) || Is_Managed_Instance(type))
+            if (!atomic && (type.is_promise || Is_Managed_Array(type) || Is_Managed_Instance(type)))
             {
                 std::optional<Value> previous = Acquire_Value(type, field.layout);
                 if (!previous)
@@ -1467,12 +1832,31 @@ namespace vysionc
                 Release(*previous);
             }
 
-            __Fn.Emit().Emit(opcodes::setfield, {Operand::Register(receiver.reg), Operand::Word(field.offset),
-                                                 Operand::Register(value.reg)});
+            if (atomic)
+            {
+                std::optional<Value> address = Acquire_Value(TypeInfo::Primitive(LexerIds::VOID), Pointer_Layout());
+                std::optional<Value> offset = Immediate(field.offset, TypeInfo::Primitive(LexerIds::LONG));
+                if (!address || !offset)
+                {
+                    if (address) Release(*address);
+                    if (offset) Release(*offset);
+                    return false;
+                }
+                __Fn.Emit().Emit(opcodes::mov, {Operand::Register(address->reg), Operand::Register(receiver.reg)});
+                __Fn.Emit().Emit(opcodes::addx, {Operand::Register(address->reg), Operand::Register(offset->reg)});
+                __Fn.Emit().Emit(opcodes::atomic_storer,
+                                 {Operand::Register(address->reg), Operand::Register(value.reg)});
+                Release(*address);
+                Release(*offset);
+            }
+            else
+            {
+                __Fn.Emit().Emit(opcodes::setfield, {Operand::Register(receiver.reg), Operand::Word(field.offset),
+                                                     Operand::Register(value.reg)});
+            }
             value.owns_managed_reference = false;
             return true;
         }
-
         // Reads a member chain such as 'this.field' or 'obj.field.inner'. Returns false when the expression
         // is not a plain identifier followed only by member accesses.
         bool ExpressionGen::Member_Chain(const nodes::Expr& expr, std::vector<std::string>& chain)
@@ -1553,7 +1937,7 @@ namespace vysionc
             }
 
             TypeInfo field_type = ctx.types.From_Type(*field.field->type);
-            const bool managed = field_type.is_promise || Is_Managed_Char_Array(field_type) ||
+            const bool managed = field_type.is_promise || Is_Managed_Array(field_type) ||
                                  Is_Managed_Instance(field_type);
             if (!Write_Field(receiver, field, result))
             {
@@ -2016,7 +2400,7 @@ namespace vysionc
             bool managed_target = false;
             if (LocalVariable* local = __Fn.Locals().Find(name))
             {
-                managed_target = local->type.is_promise || Is_Managed_Char_Array(local->type);
+                managed_target = local->type.is_promise || Is_Managed_Array(local->type);
             }
             else
             {
@@ -2024,7 +2408,7 @@ namespace vysionc
                 if (Find_Global(name, &symbol) != nullptr && symbol != nullptr)
                 {
                     TypeInfo type = __Fn.Ctx().types.From_Symbol(*symbol);
-                    managed_target = type.is_promise || Is_Managed_Char_Array(type);
+                    managed_target = type.is_promise || Is_Managed_Array(type);
                 }
             }
 
@@ -2039,6 +2423,11 @@ namespace vysionc
                 return Load_Variable(name, expr);
             }
             return result;
+        }
+
+        std::optional<Value> ExpressionGen::Module_Symbol_Name(const std::string& name)
+        {
+            return String_Literal("\"" + name + "\"");
         }
 
         std::optional<Value> ExpressionGen::Postfix(const nodes::PostfixExpr& expr)
@@ -2058,6 +2447,16 @@ namespace vysionc
                 }
                 __Fn.Ctx().Error("encadeamento sobre expressão ainda não suportado");
                 return std::nullopt;
+            }
+
+            if(expr.parts.size() == 1)
+            {
+                const auto* index = dynamic_cast<const nodes::IndexExpr*>(expr.parts[0].get());
+                const FunctionState::VargsSlots* vargs = __Fn.Vargs();
+                if(index && index->index && vargs && vargs->name == first)
+                {
+                    return Vargs_Index(first, *index->index, false);
+                }
             }
 
             if (first == "yield" && expr.parts.size() == 2)
@@ -2130,26 +2529,26 @@ namespace vysionc
                 return std::nullopt;
             }
 
-            if (path.size() == 2 && call->args.size() <= 1)
+            if(path.size() == 2 && __Calls != nullptr)
             {
                 std::optional<Value> module = Load_Variable(path[0], expr);
-                if (module && module->type.is_module)
+                if(module && module->type.is_module)
                 {
-                    if (path[1] == "has")
+                    if(path[1] == "has")
                     {
-                        if (call->args.size() != 1)
+                        if(call->args.size() != 1)
                         {
-                            __Fn.Ctx().Error("module_t.has exige um nome de símbolo");
+                            __Fn.Ctx().Error("module_t.has exige um nome de simbolo");
                             Release(*module);
                             return std::nullopt;
                         }
                         std::optional<Value> name = Generate(*call->args[0]);
                         std::optional<Value> found = Acquire_Value(TypeInfo::Primitive(LexerIds::BOOLEAN),
-                                                                  Primitive_Layout(LexerIds::BOOLEAN));
-                        if (!name || !found)
+                                                                   Primitive_Layout(LexerIds::BOOLEAN));
+                        if(!name || !found)
                         {
-                            if (name) Release(*name);
-                            if (found) Release(*found);
+                            if(name) Release(*name);
+                            if(found) Release(*found);
                             Release(*module);
                             return std::nullopt;
                         }
@@ -2160,66 +2559,33 @@ namespace vysionc
                         Release(*module);
                         return found;
                     }
-                    if (!call->args.empty())
+
+                    const nodes::FuncDecl* declaration = nullptr;
+                    if(module->type.module_api)
                     {
-                        __Fn.Ctx().Error("chamadas module_t com argumentos ainda não são suportadas");
-                        Release(*module);
-                        return std::nullopt;
-                    }
-                    std::string encoded_name = "\"" + path[1] + "\"";
-                    std::optional<Value> name = String_Literal(encoded_name);
-                    TypeInfo return_type = TypeInfo::Primitive(LexerIds::VOID);
-                    if (module->type.module_api)
-                    {
-                        for (Symbol* candidate : __Fn.Ctx().resolver.Find_Members(*module->type.module_api, path[1]))
-                            if (candidate->Is_Function() && candidate->is_static && candidate->Function())
+                        for(Symbol* candidate : __Fn.Ctx().resolver.Find_Members(*module->type.module_api, path[1]))
+                        {
+                            if(candidate && candidate->Is_Function() && candidate->is_static &&
+                               candidate->Function())
                             {
-                                const nodes::FuncDecl* function = candidate->Function();
-                                if (function->return_type)
-                                    return_type = __Fn.Ctx().types.From_Type(*function->return_type);
+                                declaration = candidate->Function();
                                 break;
                             }
+                        }
                     }
-                    TypeInfo ptr_type = TypeInfo::Primitive(LexerIds::VOID);
-                    ptr_type.pointers = 1;
-                    std::optional<Value> target = Acquire_Value(ptr_type, Pointer_Layout());
-                    if (!name || !target)
+                    std::vector<const nodes::Expr*> arguments;
+                    arguments.reserve(call->args.size());
+                    for(const auto& argument : call->args)
                     {
-                        if (name) Release(*name);
-                        if (target) Release(*target);
-                        Release(*module);
-                        return std::nullopt;
+                        arguments.push_back(argument.get());
                     }
-                    __Fn.Emit().Emit(opcodes::module_getproc,
-                                     {Operand::Register(target->reg), Operand::Register(module->reg),
-                                      Operand::Register(name->reg)});
-                    Release(*name);
+                    std::optional<Value> result =
+                        __Calls->Call_Module_Function(*module, path[1], declaration, arguments);
                     Release(*module);
-                    __Fn.Emit().Emit(opcodes::callr, {Operand::Register(target->reg)});
-                    Release(*target);
-                    if (return_type.Is_Void())
-                    {
-                        Value none;
-                        none.type = return_type;
-                        none.layout = Primitive_Layout(LexerIds::VOID);
-                        return none;
-                    }
-                    TypeLayout result_layout = Layout_Of(return_type);
-                    std::optional<Value> result = Acquire_Value(return_type, result_layout);
-                    if (!result) return std::nullopt;
-                    __Fn.Emit().Emit(opcodes::mov,
-                                     {Operand::Register(result->reg),
-                                      Operand::Register(Register_For_Layout(result_layout, Column::Main))});
-                    if (Is_Managed_Char_Array(return_type))
-                    {
-                        __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(result->reg)});
-                        result->owns_managed_reference = true;
-                    }
                     return result;
                 }
-                if (module) Release(*module);
+                if(module) Release(*module);
             }
-
             // obj.__id() on a local or 'this': reads the type id from the object header (offset 0).
             if (path.size() == 2 && path[1] == "__id" && call->args.empty())
             {
@@ -2344,6 +2710,107 @@ namespace vysionc
                     Release(*address);
                     Release(*converted);
                     return result;
+                }
+            }
+
+            if(path.size() == 3)
+            {
+                std::vector<std::string> field_path{path[0], path[1]};
+                Field_Path plan;
+                if(Plan_Instance_Field(field_path, plan) == Member_Lookup::Found && !plan.steps.empty())
+                {
+                    const InstanceField& planned_field = plan.steps.back();
+                    TypeInfo atomic_type = planned_field.field && planned_field.field->type
+                                               ? ctx.types.From_Type(*planned_field.field->type)
+                                               : TypeInfo::Unknown();
+                    if(atomic_type.is_atomic && atomic_type.atomic_value)
+                    {
+                        Value receiver;
+                        InstanceField field;
+                        if(Resolve_Instance_Field(field_path, expr, receiver, field) != Member_Lookup::Found)
+                        {
+                            return std::nullopt;
+                        }
+                        const std::string& method = path[2];
+                        TypeInfo inner = *atomic_type.atomic_value;
+                        TypeLayout layout = Layout_Of(inner);
+                        const std::size_t expected = method == "load" ? 0 : 1;
+                        if((method != "load" && method != "store" && method != "fetch_add" &&
+                            method != "fetch_sub") || args.size() != expected)
+                        {
+                            Release(receiver);
+                            __Fn.Ctx().Error("metodo atomic<T> inexistente ou quantidade de argumentos invalida");
+                            return std::nullopt;
+                        }
+
+                        std::optional<Value> address = Acquire_Value(TypeInfo::Primitive(LexerIds::VOID),
+                                                                     Pointer_Layout());
+                        std::optional<Value> offset = Immediate(field.offset, TypeInfo::Primitive(LexerIds::LONG));
+                        if(!address || !offset)
+                        {
+                            if(address) Release(*address);
+                            if(offset) Release(*offset);
+                            Release(receiver);
+                            return std::nullopt;
+                        }
+                        __Fn.Emit().Emit(opcodes::mov, {Operand::Register(address->reg),
+                                                        Operand::Register(receiver.reg)});
+                        __Fn.Emit().Emit(opcodes::addx, {Operand::Register(address->reg),
+                                                         Operand::Register(offset->reg)});
+                        Release(*offset);
+                        Release(receiver);
+
+                        if(method == "load")
+                        {
+                            std::optional<Value> value = Acquire_Value(inner, layout);
+                            if(!value)
+                            {
+                                Release(*address);
+                                return std::nullopt;
+                            }
+                            __Fn.Emit().Emit(opcodes::atomic_loadr,
+                                             {Operand::Register(value->reg), Operand::Register(address->reg)});
+                            Release(*address);
+                            return value;
+                        }
+
+                        std::optional<Value> argument = Generate(*args[0]);
+                        if(!argument)
+                        {
+                            Release(*address);
+                            return std::nullopt;
+                        }
+                        std::optional<Value> converted = Convert(*argument, layout);
+                        if(!converted)
+                        {
+                            Release(*address);
+                            return std::nullopt;
+                        }
+                        if(method == "store")
+                        {
+                            __Fn.Emit().Emit(opcodes::atomic_storer,
+                                             {Operand::Register(address->reg), Operand::Register(converted->reg)});
+                            Release(*address);
+                            Release(*converted);
+                            Value none;
+                            none.type = TypeInfo::Primitive(LexerIds::VOID);
+                            none.layout = Primitive_Layout(LexerIds::VOID);
+                            return none;
+                        }
+                        std::optional<Value> result = Acquire_Value(inner, layout);
+                        if(!result)
+                        {
+                            Release(*address);
+                            Release(*converted);
+                            return std::nullopt;
+                        }
+                        __Fn.Emit().Emit(method == "fetch_add" ? opcodes::atomic_addr : opcodes::atomic_subr,
+                                         {Operand::Register(result->reg), Operand::Register(address->reg),
+                                          Operand::Register(converted->reg)});
+                        Release(*address);
+                        Release(*converted);
+                        return result;
+                    }
                 }
             }
 
@@ -2964,6 +3431,112 @@ namespace vysionc
             }
             result->type = type;
             return result;
+        }
+
+        std::optional<Value> ExpressionGen::Vargs_Index(const std::string& target, const nodes::Expr& index_expr,
+                                                        bool type_id_only)
+        {
+            Context& ctx = __Fn.Ctx();
+            const FunctionState::VargsSlots* vargs = __Fn.Vargs();
+            if(!vargs || vargs->name != target)
+            {
+                ctx.Error("indexacao por [] exige um parametro vargs: " + target);
+                return std::nullopt;
+            }
+
+            TypeInfo word = TypeInfo::Primitive(LexerIds::ULONG);
+            TypeLayout word_layout = Primitive_Layout(LexerIds::ULONG);
+            std::optional<Value> index = Generate(index_expr);
+            if(!index)
+            {
+                return std::nullopt;
+            }
+            std::optional<Value> converted_index = Convert(*index, word_layout);
+            if(!converted_index)
+            {
+                return std::nullopt;
+            }
+            index = std::move(converted_index);
+
+            std::optional<Value> pack = Acquire_Value(word, word_layout);
+            std::optional<Value> count = Acquire_Value(word, word_layout);
+            if(!pack || !count)
+            {
+                if(pack) Release(*pack);
+                if(count) Release(*count);
+                Release(*index);
+                return std::nullopt;
+            }
+            Emitter& emitter = __Fn.Emit();
+            emitter.Emit(opcodes::loadlocal, {Operand::Register(pack->reg), Operand::Word(vargs->pack)});
+            emitter.Emit(opcodes::getfield, {Operand::Register(count->reg), Operand::Register(pack->reg),
+                                             Operand::Word(0)});
+            LabelId in_range = ctx.labels.Create("vargs.index.in_range");
+            emitter.Emit(opcodes::cmplt, {Operand::Register(index->reg), Operand::Register(count->reg)});
+            emitter.Emit(opcodes::test, {Operand::Register(index->reg)});
+            emitter.Emit(opcodes::jnz, {Operand::Label(in_range)});
+            emitter.Emit(opcodes::movi, {Operand::Register(index->reg), Operand::Immediate(1)});
+            emitter.Emit(opcodes::exit, {Operand::Register(index->reg)});
+            emitter.Bind(in_range);
+            Release(*count);
+
+            // Pack layout: count (8), then [type id (8), payload (8)] per entry.
+            emitter.Emit(opcodes::multix, {Operand::Register(index->reg), Operand::Immediate(16)});
+            emitter.Emit(opcodes::addix, {Operand::Register(index->reg), Operand::Immediate(8)});
+            emitter.Emit(opcodes::addx, {Operand::Register(pack->reg), Operand::Register(index->reg)});
+            Release(*index);
+
+            std::optional<Value> tag = Acquire_Value(word, word_layout);
+            std::optional<Value> payload = Acquire_Value(word, word_layout);
+            if(!tag || !payload)
+            {
+                if(tag) Release(*tag);
+                if(payload) Release(*payload);
+                Release(*pack);
+                return std::nullopt;
+            }
+            emitter.Emit(opcodes::getfield, {Operand::Register(tag->reg), Operand::Register(pack->reg),
+                                             Operand::Word(0)});
+            emitter.Emit(opcodes::getfield, {Operand::Register(payload->reg), Operand::Register(pack->reg),
+                                             Operand::Word(8)});
+            Release(*pack);
+
+            if(type_id_only)
+            {
+                Release(*payload);
+                tag->type = word;
+                return tag;
+            }
+            if(vargs->typed && vargs->element_type.base != LexerIds::FORMAT &&
+               !vargs->element_type.is_unknown)
+            {
+                std::optional<Value> expected = Typeid_Of(vargs->element_type);
+                if(!expected)
+                {
+                    Release(*payload);
+                    return std::nullopt;
+                }
+                LabelId matches = ctx.labels.Create("vargs.index.type_matches");
+                emitter.Emit(opcodes::cmpeq, {Operand::Register(expected->reg), Operand::Register(tag->reg)});
+                emitter.Emit(opcodes::test, {Operand::Register(expected->reg)});
+                emitter.Emit(opcodes::jnz, {Operand::Label(matches)});
+                emitter.Emit(opcodes::movi, {Operand::Register(expected->reg), Operand::Immediate(1)});
+                emitter.Emit(opcodes::exit, {Operand::Register(expected->reg)});
+                emitter.Bind(matches);
+                Release(*tag);
+                Release(*expected);
+                std::optional<Value> value = Convert(*payload, Layout_Of(vargs->element_type));
+                if(!value)
+                {
+                    return std::nullopt;
+                }
+                value->type = vargs->element_type;
+                return value;
+            }
+            Release(*tag);
+            payload->type = word;
+            payload->layout = word_layout;
+            return payload;
         }
     }
 }

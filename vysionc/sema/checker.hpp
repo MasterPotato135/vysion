@@ -45,6 +45,7 @@ namespace vysionc
     {
         Function_Kind kind = Function_Kind::Function;
         std::string name;
+    const Symbol* symbol = nullptr;
         bool is_static = false;
         bool is_async = false;
         bool is_generator = false;
@@ -144,6 +145,7 @@ namespace vysionc
         Function_Context* Current_Function();
         bool In_Static_Context() const;
         bool Inside_Class(const Symbol* owner) const;
+        bool Can_Access(const Symbol& member) const;
     };
 }
 

@@ -94,10 +94,10 @@ namespace vysionc
            !type.is_promise && !type.is_generator;
 }
 
-bool Is_Managed_Char_Array(const TypeInfo& type)
+bool Is_Managed_Array(const TypeInfo& type)
         {
-            return type.base == LexerIds::CHAR && type.arrays == 1 && type.pointers == 0 &&
-                   type.references == 0 && !type.is_promise && !type.is_generator;
+            return type.arrays > 0 && type.pointers == 0 && type.references == 0 &&
+                   !type.is_promise && !type.is_generator;
         }
 
         Reg Register_For_Layout(const TypeLayout& layout, Column column)

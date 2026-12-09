@@ -338,6 +338,91 @@ namespace vysionc
                 const nodes::node& inner = *class_member.member;
                 switch(inner.id)
                 {
+                    case vysionc::AstIds::FRIEND_DECL:
+                    {
+                        const auto& friend_decl = static_cast<const nodes::FriendDecl&>(inner);
+                        if(!friend_decl.name)
+                        {
+                            break;
+                        }
+                        if(friend_decl.is_class)
+                        {
+                            Symbol* target = __Resolver.Find_Type(friend_decl.name->Names, __Resolver.Current());
+                            if(!target)
+                            {
+                                Error(DiagnosticKind::UNDECLARED_IDENTIFIER, &inner,
+                                      Resolver::Join(friend_decl.name->Names),
+                                      "A classe friend declarada nao existe.");
+                            }
+                            else if(target == &cls)
+                            {
+                                Error(DiagnosticKind::INVALID_MODIFIER, &inner, target->name,
+                                      "Uma classe nao pode declarar a si mesma como friend.");
+                            }
+                            else if(std::find(cls.friend_classes.begin(), cls.friend_classes.end(), target) ==
+                                    cls.friend_classes.end())
+                            {
+                                cls.friend_classes.push_back(target);
+                            }
+                            break;
+                        }
+
+                        std::vector<Symbol*> candidates =
+                            __Resolver.Resolve_Path(friend_decl.name->Names, __Resolver.Current());
+                        Check_Type(friend_decl.return_type.get(), inner);
+                        for(const auto& parameter : friend_decl.params)
+                        {
+                            if(parameter)
+                            {
+                                Check_Type(parameter->t.get(), *parameter);
+                            }
+                        }
+                        std::vector<const Symbol*> matches;
+                        for(Symbol* candidate : candidates)
+                        {
+                            const nodes::FuncDecl* function = candidate ? candidate->Function() : nullptr;
+                            if(!function || !friend_decl.return_type ||
+                               !function->return_type ||
+                               !__Types.From_Type(*function->return_type).Same_As(
+                                   __Types.From_Type(*friend_decl.return_type)) ||
+                               function->params.size() != friend_decl.params.size())
+                            {
+                                continue;
+                            }
+                            bool same_signature = true;
+                            for(std::size_t i = 0; i < function->params.size(); ++i)
+                            {
+                                const auto& expected = friend_decl.params[i];
+                                const auto& actual = function->params[i];
+                                if(!expected || !actual || !expected->t || !actual->t ||
+                                   expected->is_mut != actual->is_mut ||
+                                   !__Types.From_Type(*expected->t).Same_As(__Types.From_Type(*actual->t)))
+                                {
+                                    same_signature = false;
+                                    break;
+                                }
+                            }
+                            if(same_signature)
+                            {
+                                matches.push_back(candidate);
+                            }
+                        }
+                        if(matches.size() != 1)
+                        {
+                            Error(matches.empty() ? DiagnosticKind::UNDECLARED_IDENTIFIER
+                                                  : DiagnosticKind::GENERAL,
+                                  &inner, Resolver::Join(friend_decl.name->Names),
+                                  matches.empty() ? "A funcao friend nao foi encontrada com a assinatura declarada."
+                                                  : "A declaracao friend corresponde a mais de uma funcao.");
+                        }
+                        else if(std::find(cls.friend_functions.begin(), cls.friend_functions.end(), matches[0]) ==
+                                cls.friend_functions.end())
+                        {
+                            cls.friend_functions.push_back(matches[0]);
+                        }
+                        break;
+                    }
+
                     case vysionc::AstIds::FUNC_DECL:
                         Check_Function(static_cast<const nodes::FuncDecl&>(inner));
                         break;
@@ -425,6 +510,7 @@ namespace vysionc
         Function_Context context;
         context.kind = Function_Kind::Function;
         context.name = function.name;
+        context.symbol = __Resolver.Symbol_Of(&function);
         context.is_static = function.is_static;
         context.is_async = function.is_async;
         context.is_generator = function.is_yield;
@@ -438,11 +524,6 @@ namespace vysionc
         {
             Error(DiagnosticKind::TYPE_MISMATCH, &function, function.name,
                   "Uma função yield deve declarar o tipo dos valores produzidos.");
-        }
-        if(function.is_yield && !function.is_static && !__Classes.empty())
-        {
-            Error(DiagnosticKind::INVALID_MODIFIER, &function, function.name,
-                  "Funções yield de instância ainda não são suportadas.");
         }
 
         if(function.operator_op != LexerIds::UNKNOWN)
@@ -497,6 +578,16 @@ namespace vysionc
                 Error(DiagnosticKind::INVALID_MODIFIER, parameter.get(), parameter->name,
                       "O tipo format só pode ser usado em um parâmetro vargs.");
             Check_Type(parameter->t.get(), *parameter);
+            if(parameter->is_varg && parameter->t && parameter->t->base != LexerIds::FORMAT)
+            {
+                TypeInfo element = __Types.From_Type(*parameter->t);
+                if(!element.Is_Integral() && !element.Is_Floating() &&
+                   !(element.pointers > 0 || element.arrays > 0 || element.references > 0))
+                {
+                    Error(DiagnosticKind::TYPE_MISMATCH, parameter.get(), parameter->name,
+                          "vargs tipado exige tipo escalar de ate 8 bytes ou referencia.");
+                }
+            }
             if(parameter->default_value)
             {
                 Analyze_Expression(parameter->default_value.get());
@@ -611,7 +702,7 @@ namespace vysionc
 
     void Checker::Check_Block(const nodes::Block& block, bool own_scope)
     {
-        const Function_Context* function = Current_Function();
+        const Function_Context* function = __Functions.empty() ? nullptr : &__Functions.back();
         const std::size_t yield_binding_count = function ? function->yield_bindings.size() : 0;
         if(own_scope)
         {
@@ -754,14 +845,18 @@ namespace vysionc
             case vysionc::AstIds::MATCH_STATEMENT:
             {
                 const auto& match = static_cast<const nodes::MatchStatement&>(statement);
-                Analyze_Expression(match.subject.get());
+                Expr_Result subject = Analyze_Expression(match.subject.get());
                 for(const auto& match_case : match.cases)
                 {
                     if(!match_case)
                     {
                         continue;
                     }
-                    Analyze_Expression(match_case->value.get());
+                    Expr_Result case_value = Analyze_Expression(match_case->value.get());
+                    if(match_case->value && !subject.type.is_unknown && !case_value.type.is_unknown)
+                    {
+                        Check_Assignable(case_value.type, subject.type, *match_case->value, "case");
+                    }
                     if(match_case->value && !Is_Constant_Expression(match_case->value.get()))
                     {
                         Error(DiagnosticKind::NOT_CONSTANT_EXPRESSION, match_case->value.get(), "",
@@ -1824,7 +1919,67 @@ namespace vysionc
                 if(created.type && !created.is_array && result.type.klass && !result.type.klass->is_static_class && !result.type.is_unknown &&
                    result.type.pointers == 0 && result.type.arrays == 0)
                 {
-                    Check_Constructor_Call(*result.type.klass, expression, arguments);
+                    bool implicit_copy = arguments.size() == 1 && arguments[0].type.klass == result.type.klass &&
+                                         arguments[0].type.pointers == 0 && arguments[0].type.arrays == 0;
+                    bool explicit_copy = false;
+                    if(implicit_copy && result.type.klass->body)
+                    {
+                        for(const Symbol* constructor : result.type.klass->body->Find_Local("<constructor>"))
+                        {
+                            const auto* declaration = constructor && constructor->declaration
+                                                          ? static_cast<const nodes::ConstructorDecl*>(constructor->declaration)
+                                                          : nullptr;
+                            if(declaration && declaration->params.size() == 1 && declaration->params[0] &&
+                               declaration->params[0]->t &&
+                               __Types.From_Type(*declaration->params[0]->t).Same_As(arguments[0].type))
+                            {
+                                explicit_copy = true;
+                                break;
+                            }
+                        }
+                    }
+                    if(!implicit_copy || explicit_copy)
+                    {
+                        Check_Constructor_Call(*result.type.klass, expression, arguments);
+                    }
+                }
+
+                // Literal types take one initializer value directly; this is not a constructor call.
+                if(!result.type.is_unknown && !result.type.klass && !result.type.is_tuple &&
+                   result.type.arrays == 0 && result.type.pointers == 0 &&
+                   (result.type.Is_Integral() || result.type.Is_Boolean()))
+                {
+                    if(arguments.size() > 1)
+                    {
+                        Error(DiagnosticKind::INVALID_ARGUMENTS, &expression, "new",
+                              "A inicialização de um tipo literal aceita no máximo um valor.");
+                    }
+                    else if(arguments.size() == 1)
+                    {
+                        Check_Assignable(arguments[0].type, result.type, *created.args[0], "new");
+                    }
+                }
+
+                if(!created.is_array && result.type.arrays == 1 && !result.type.klass)
+                {
+                    if(arguments.size() > 1)
+                    {
+                        Error(DiagnosticKind::INVALID_ARGUMENTS, &expression, "new array",
+                              "A inicialização de um array aceita no máximo um valor.");
+                    }
+                    else if(arguments.size() == 1)
+                    {
+                        const auto* string_literal = dynamic_cast<const nodes::StringLiteral*>(created.args[0].get());
+                        if(result.type.base != LexerIds::CHAR || !string_literal)
+                        {
+                            Error(DiagnosticKind::TYPE_MISMATCH, created.args[0].get(), "array",
+                                  "O inicializador direto de array atualmente exige um literal de string e char[].");
+                        }
+                        else
+                        {
+                            Check_Assignable(arguments[0].type, result.type, *created.args[0], "new array");
+                        }
+                    }
                 }
 
                 // new tuple<T1, T2>(a, b): one argument per item, each convertible to its item type.
@@ -1881,7 +2036,11 @@ namespace vysionc
             {
                 const auto& typeid_expr = static_cast<const nodes::TypeidExpr&>(expression);
                 Check_Type(typeid_expr.type.get(), expression);
-                Analyze_Expression(typeid_expr.expr.get());
+                if(typeid_expr.expr)
+                {
+                    Analyze_Expression(typeid_expr.expr.get());
+                }
+                result.type = TypeInfo::Primitive(LexerIds::ULONG);
                 result.is_rvalue = true;
                 break;
             }
@@ -2368,12 +2527,32 @@ namespace vysionc
                 case vysionc::AstIds::INDEX_EXPR:
                 {
                     const auto& index = static_cast<const nodes::IndexExpr&>(*part);
-                    Analyze_Expression(index.index.get());
+                    Expr_Result index_value = Analyze_Expression(index.index.get());
+                    if(!index_value.type.is_unknown && !index_value.type.Is_Integral())
+                    {
+                        Error(DiagnosticKind::TYPE_MISMATCH, index.index.get(), "[]",
+                              "O indice deve ter tipo inteiro.");
+                    }
                     Expr_Result element;
-                    if(!current.type.is_unknown && current.type.arrays > 0)
+                    const nodes::item* varg_parameter = nullptr;
+                    if(current.symbols.size() == 1 && current.symbols[0] &&
+                       current.symbols[0]->kind == vysionc::AstIds::PARAMETER)
+                    {
+                        varg_parameter = dynamic_cast<const nodes::item*>(current.symbols[0]->declaration);
+                    }
+                    if(varg_parameter && varg_parameter->is_varg)
+                    {
+                        if(varg_parameter->t)
+                        {
+                            element.type = __Types.From_Type(*varg_parameter->t);
+                        }
+                        element.is_rvalue = true;
+                    }
+                    else if(!current.type.is_unknown && current.type.arrays > 0)
                     {
                         element.type = current.type;
                         element.type.arrays -= 1;
+                        element.is_rvalue = true;
                     }
                     current = element;
                     break;
@@ -2583,6 +2762,22 @@ namespace vysionc
                     else
                     {
                         Check_Assignable(arguments[i].type, parameter_type, *call.args[i], parameter->name);
+                    }
+                }
+            }
+
+            if(!declaration->params.empty() && declaration->params.back() &&
+               declaration->params.back()->is_varg && declaration->params.back()->t &&
+               declaration->params.back()->t->base != LexerIds::FORMAT)
+            {
+                const std::size_t fixed = declaration->params.size() - 1;
+                TypeInfo expected = __Types.From_Type(*declaration->params.back()->t);
+                for(std::size_t i = fixed; i < arguments.size() && i < call.args.size(); ++i)
+                {
+                    if(call.args[i])
+                    {
+                        Check_Assignable(arguments[i].type, expected, *call.args[i],
+                                         declaration->params.back()->name);
                     }
                 }
             }
@@ -2839,7 +3034,7 @@ namespace vysionc
             }
 
             Symbol* first = members[0];
-            if(first->access == LexerIds::PRIVATE && !Inside_Class(first->owner))
+            if(!Can_Access(*first))
             {
                 std::string owner_name = first->owner ? first->owner->name : current.klass->name;
                 Error(DiagnosticKind::INVALID_MODIFIER, &origin, names[i],
@@ -2927,7 +3122,7 @@ namespace vysionc
         }
 
         Symbol* first = members[0];
-        if(first->access == LexerIds::PRIVATE && !Inside_Class(first->owner))
+        if(!Can_Access(*first))
         {
             std::string owner_name = first->owner ? first->owner->name : klass->name;
             Error(DiagnosticKind::INVALID_MODIFIER, &member, member.name,
@@ -3003,5 +3198,39 @@ namespace vysionc
             return true;
         }
         return std::find(__Classes.begin(), __Classes.end(), owner) != __Classes.end();
+    }
+
+    bool Checker::Can_Access(const Symbol& member) const
+    {
+        if(member.access == LexerIds::PUBLIC || member.owner == nullptr || Inside_Class(member.owner))
+        {
+            return true;
+        }
+
+        const Symbol& owner = *member.owner;
+        const Function_Context* function = __Functions.empty() ? nullptr : &__Functions.back();
+        if(function && function->symbol &&
+           std::find(owner.friend_functions.begin(), owner.friend_functions.end(), function->symbol) !=
+               owner.friend_functions.end())
+        {
+            return true;
+        }
+        for(const Symbol* current : __Classes)
+        {
+            if(!current)
+            {
+                continue;
+            }
+            if(std::find(owner.friend_classes.begin(), owner.friend_classes.end(), current) !=
+               owner.friend_classes.end())
+            {
+                return true;
+            }
+            if(member.access == LexerIds::PROTECTED && __Types.Is_Derived(*current, owner))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }

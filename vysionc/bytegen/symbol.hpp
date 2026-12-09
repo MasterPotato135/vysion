@@ -34,6 +34,7 @@ namespace vysionc
             TypeLayout layout;
             uint32_t arity = 0;
             bool emitted = false;
+            bool is_volatile = false;
         };
 
         // Global symbol table, indexed by the semantic symbol.
@@ -57,6 +58,7 @@ namespace vysionc
             TypeInfo type;
             bool is_reference = false;
             bool is_initialized = false;
+            bool is_volatile = false;
             bool is_generator_binding = false;
             uint32_t generator_handle_offset = 0;
             // True for a local of class type: it owns one reference, released at scope end.

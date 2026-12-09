@@ -68,6 +68,9 @@ class ExpressionGen
             std::optional<Value> Typeid_Of(const TypeInfo& type);
             // name.pull<T>(): next value of the current vargs, checked against its type id.
             std::optional<Value> Pull(const nodes::PullExpr& expr);
+            std::optional<Value> Vargs_Index(const std::string& target, const nodes::Expr& index,
+                                             bool type_id_only);
+            std::optional<Value> Module_Symbol_Name(const std::string& name);
             // Hybrid float policy: moves a value between the integer domain and the IEEE domain (bit-exact).
             std::optional<Value> To_Ieee(Value value);
             std::optional<Value> From_Ieee(Value value);
@@ -81,6 +84,9 @@ class ExpressionGen
             std::optional<Value> Immediate(int64_t value, const TypeInfo& type);
             // new Class() for a non-static class: the instance is allocated on the heap.
             std::optional<Value> New_Object(const nodes::NewExpr& expr);
+            // new scalar(value) initializes the allocated literal value directly.
+            std::optional<Value> New_Literal(const nodes::NewExpr& expr);
+            std::optional<Value> New_Array(const nodes::NewExpr& expr);
             std::optional<Value> Acquire_Value(const TypeInfo& type, const TypeLayout& layout);
 
             // Converts to another size (trunc/sext/zext). CONSUMES the received value:
