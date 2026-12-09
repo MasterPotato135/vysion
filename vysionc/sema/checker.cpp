@@ -57,6 +57,18 @@ namespace vysionc
         {
             return result.symbols.size() == 1 ? result.symbols[0]->name : std::string();
         }
+
+        LexerIds Compound_Base_Operator(LexerIds op)
+        {
+            switch(op)
+            {
+                case LexerIds::OP_ADD_ASSIGN: return LexerIds::OP_ADD;
+                case LexerIds::OP_SUB_ASSIGN: return LexerIds::OP_SUB;
+                case LexerIds::OP_MUL_ASSIGN: return LexerIds::OP_MUL;
+                case LexerIds::OP_DIV_ASSIGN: return LexerIds::OP_DIV;
+                default: return LexerIds::UNKNOWN;
+            }
+        }
     }
 
     Checker::Checker(Resolver& resolver, Validator& validator, Diagnostics& diagnostics)
@@ -2341,17 +2353,32 @@ namespace vysionc
         {
             Check_Assignable(value.type, target.type, *expression.value, element);
         }
-        else if(expression.op != LexerIds::OP_ASSIGN && target.type.klass != nullptr && expression.value)
+        else if(expression.op != LexerIds::OP_ASSIGN && expression.value)
         {
-            if(const Symbol* method = Find_Operator(target.type, expression.op))
+            if(target.type.klass != nullptr)
             {
-                Check_Assignable(value.type, Operator_Parameter(*method->Function()), *expression.value, element);
+                if(const Symbol* method = Find_Operator(target.type, expression.op))
+                {
+                    Check_Assignable(value.type, Operator_Parameter(*method->Function()), *expression.value, element);
+                }
+                else
+                {
+                    Error(DiagnosticKind::INVALID_ASSIGNMENT, expression.target.get(), element,
+                          "O tipo '" + __Types.To_String(target.type) +
+                          "' nao possui overload para a atribuicao composta.");
+                }
             }
             else
             {
-                Error(DiagnosticKind::INVALID_ASSIGNMENT, expression.target.get(), element,
-                      "O tipo '" + __Types.To_String(target.type) +
-                      "' nao possui overload para a atribuicao composta.");
+                LexerIds base = Compound_Base_Operator(expression.op);
+                bool valid = false;
+                __Types.Binary(target.type, value.type, base, valid);
+                if(base == LexerIds::UNKNOWN || !valid)
+                {
+                    Error(DiagnosticKind::INVALID_ASSIGNMENT, expression.target.get(), element,
+                          "O operador de atribuicao composta nao e valido para os tipos '" +
+                          __Types.To_String(target.type) + "' e '" + __Types.To_String(value.type) + "'.");
+                }
             }
         }
 

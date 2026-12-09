@@ -3045,28 +3045,61 @@ namespace vysionc
                                                              const nodes::PostfixExpr& target,
                                                              const nodes::IndexExpr& index)
         {
-            if(expr.op != Op::OP_ASSIGN)
+            if(expr.op == Op::OP_ASSIGN)
             {
-                __Fn.Ctx().Error("atribuição composta a elementos de array não suportada");
-                return std::nullopt;
+                std::optional<Value> value = Generate(*expr.value);
+                if(!value)
+                {
+                    return std::nullopt;
+                }
+                std::optional<Value> array = Generate(*target.primary);
+                if(!array)
+                {
+                    Release(*value);
+                    return std::nullopt;
+                }
+                TypeInfo element_type = array->type;
+                if(element_type.arrays == 0)
+                {
+                    __Fn.Ctx().Error("indexação exige um array");
+                    Release(*array);
+                    Release(*value);
+                    return std::nullopt;
+                }
+                --element_type.arrays;
+                TypeLayout element_layout = Layout_Of(element_type);
+                Value offset;
+                if(!Array_Element_Offset(*array, *index.index, offset))
+                {
+                    Release(*array);
+                    Release(*value);
+                    return std::nullopt;
+                }
+                value = Convert(std::move(*value), element_layout);
+                if(!value)
+                {
+                    Release(*array);
+                    Release(offset);
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::arrset, {Operand::Register(array->reg), Operand::Register(offset.reg),
+                                                   Operand::Register(value->reg)});
+                Release(*array);
+                Release(offset);
+                return value;
             }
-            std::optional<Value> value = Generate(*expr.value);
-            if(!value)
-            {
-                return std::nullopt;
-            }
+
+            Context& ctx = __Fn.Ctx();
             std::optional<Value> array = Generate(*target.primary);
             if(!array)
             {
-                Release(*value);
                 return std::nullopt;
             }
             TypeInfo element_type = array->type;
             if(element_type.arrays == 0)
             {
-                __Fn.Ctx().Error("indexação exige um array");
+                ctx.Error("indexação exige um array");
                 Release(*array);
-                Release(*value);
                 return std::nullopt;
             }
             --element_type.arrays;
@@ -3075,7 +3108,79 @@ namespace vysionc
             if(!Array_Element_Offset(*array, *index.index, offset))
             {
                 Release(*array);
-                Release(*value);
+                return std::nullopt;
+            }
+
+            if(element_type.klass != nullptr && !element_type.is_atomic)
+            {
+                const Symbol* method = nullptr;
+                for(const Symbol* candidate : ctx.resolver.Find_Members(
+                        *element_type.klass, Operator_Method_Name(expr.op)))
+                {
+                    const nodes::FuncDecl* declaration = candidate->Function();
+                    if(declaration != nullptr && !declaration->is_static && declaration->operator_op == expr.op &&
+                       declaration->params.size() == 1)
+                    {
+                        method = candidate;
+                        break;
+                    }
+                }
+                if(method == nullptr)
+                {
+                    ctx.Error("tipo do elemento não possui overload para a atribuição composta");
+                    Release(*array);
+                    Release(offset);
+                    return std::nullopt;
+                }
+                Reg receiver_reg = Register_For_Size(Column::Main, element_layout.size, element_layout.is_signed);
+                if(receiver_reg == Reg::None)
+                {
+                    ctx.Error("tamanho de elemento sem registrador correspondente");
+                    Release(*array);
+                    Release(offset);
+                    return std::nullopt;
+                }
+                __Fn.Emit().Emit(opcodes::arrget, {Operand::Register(receiver_reg), Operand::Register(array->reg),
+                                                   Operand::Register(offset.reg)});
+                Value receiver;
+                receiver.reg = receiver_reg;
+                receiver.type = element_type;
+                receiver.layout = element_layout;
+                std::vector<const nodes::Expr*> args{expr.value.get()};
+                std::optional<Value> result = __Calls->Call_Function(*method, args, expr, &receiver);
+                Release(*array);
+                Release(offset);
+                return result;
+            }
+
+            std::optional<Value> right = Generate(*expr.value);
+            if(!right)
+            {
+                Release(*array);
+                Release(offset);
+                return std::nullopt;
+            }
+            Reg current_reg = Register_For_Size(Column::Main, element_layout.size, element_layout.is_signed);
+            if(current_reg == Reg::None)
+            {
+                ctx.Error("tamanho de elemento sem registrador correspondente");
+                Release(*array);
+                Release(offset);
+                Release(*right);
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::arrget, {Operand::Register(current_reg), Operand::Register(array->reg),
+                                               Operand::Register(offset.reg)});
+            Value current;
+            current.reg = current_reg;
+            current.type = element_type;
+            current.layout = element_layout;
+            std::optional<Value> value = Apply(Base_Of_Compound(expr.op), std::move(current),
+                                               std::move(*right), expr);
+            if(!value)
+            {
+                Release(*array);
+                Release(offset);
                 return std::nullopt;
             }
             value = Convert(std::move(*value), element_layout);
