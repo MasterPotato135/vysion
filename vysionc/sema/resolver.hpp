@@ -89,6 +89,8 @@ namespace vysionc
                              const Symbol* owner, LexerIds access);
         Symbol* Declare_Class(const nodes::ClassDecl& cls, const nodes::node& origin, Scope& parent,
                               bool sealed, const Symbol* owner, LexerIds access);
+        bool Evaluate_Inline_Constant(const nodes::node* expression, const Scope& scope, int64_t& value,
+                                      int depth = 0) const;
     };
 }
 

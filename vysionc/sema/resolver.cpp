@@ -2,9 +2,122 @@
 #include <builtins/namespace.hpp>
 #include <functional>
 #include <set>
+#include <cstdlib>
+#include <algorithm>
 
 namespace vysionc
 {
+    bool Resolver::Evaluate_Inline_Constant(const nodes::node* expression, const Scope& scope,
+                                            int64_t& value, int depth) const
+    {
+        if(!expression || depth > 64) return false;
+        if(expression->id == vysionc::AstIds::PRIMARY_EXPR)
+            return Evaluate_Inline_Constant(static_cast<const nodes::PrimaryExpr*>(expression)->value.get(), scope, value, depth + 1);
+        if(expression->id == vysionc::AstIds::POSTFIX_EXPR)
+        {
+            const auto& postfix = static_cast<const nodes::PostfixExpr&>(*expression);
+            return postfix.parts.empty() && Evaluate_Inline_Constant(postfix.primary.get(), scope, value, depth + 1);
+        }
+        if(expression->id == vysionc::AstIds::INTEGER_LITERAL)
+        {
+            std::string text = static_cast<const nodes::ValueExpr*>(expression)->value;
+            text.erase(std::remove(text.begin(), text.end(), '_'), text.end());
+            int base = 10;
+            const char* begin = text.c_str();
+            if(text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
+            {
+                base = 16;
+                begin += 2;
+            }
+            char* end = nullptr;
+            value = std::strtoll(begin, &end, base);
+            return end && *end == '\0';
+        }
+        if(expression->id == vysionc::AstIds::BOOLEAN_LITERAL)
+        {
+            const std::string& text = static_cast<const nodes::ValueExpr*>(expression)->value;
+            value = (text == "True" || text == "true" || text == "1");
+            return text == "True" || text == "true" || text == "False" || text == "false";
+        }
+        if(expression->id == vysionc::AstIds::VALUE_EXPR)
+        {
+            const std::string& name = static_cast<const nodes::ValueExpr*>(expression)->value;
+            auto found = Find(name, &scope);
+            if(found.symbols.size() != 1 || !found.symbols.front()->declaration ||
+               !found.symbols.front()->type || !found.symbols.front()->type->is_const) return false;
+            const nodes::node* init = nullptr;
+            if(found.symbols.front()->declaration->id == vysionc::AstIds::FIELD_DECL)
+                init = static_cast<const nodes::FieldDecl*>(found.symbols.front()->declaration)->init.get();
+            else if(found.symbols.front()->declaration->id == vysionc::AstIds::VAR_DECL)
+                init = static_cast<const nodes::VarDecl*>(found.symbols.front()->declaration)->init.get();
+            return init && Evaluate_Inline_Constant(init, scope, value, depth + 1);
+        }
+        if(expression->id == vysionc::AstIds::UNARY_EXPR)
+        {
+            const auto& unary = static_cast<const nodes::UnaryExpr&>(*expression);
+            int64_t operand = 0;
+            if(!Evaluate_Inline_Constant(unary.operand.get(), scope, operand, depth + 1)) return false;
+            switch(unary.op)
+            {
+                case LexerIds::OP_LOGICAL_NOT: value = operand == 0; return true;
+                case LexerIds::OP_SUB: value = -operand; return true;
+                case LexerIds::OP_BITWISE_NOT: value = ~operand; return true;
+                default: return false;
+            }
+        }
+        if(expression->id != vysionc::AstIds::BINARY_EXPR) return false;
+        const auto& binary = static_cast<const nodes::Binary&>(*expression);
+        if(binary.operands.empty() || binary.ops.size() + 1 != binary.operands.size()) return false;
+        std::vector<int64_t> values;
+        std::vector<LexerIds> ops;
+        auto precedence = [](LexerIds op) {
+            switch(op) {
+                case LexerIds::OP_LOGICAL_OR: return 1; case LexerIds::OP_LOGICAL_AND: return 2;
+                case LexerIds::OP_BITWISE_OR: return 3; case LexerIds::OP_BITWISE_XOR: return 4;
+                case LexerIds::OP_BITWISE_AND: return 5;
+                case LexerIds::OP_EQUAL: case LexerIds::OP_NOT_EQUAL: return 6;
+                case LexerIds::OP_LESS: case LexerIds::OP_LESS_EQUAL: case LexerIds::OP_GREATER: case LexerIds::OP_GREATER_EQUAL: return 7;
+                case LexerIds::OP_SHIFT_LEFT: case LexerIds::OP_SHIFT_RIGHT: return 8;
+                case LexerIds::OP_ADD: case LexerIds::OP_SUB: return 9;
+                case LexerIds::OP_MUL: case LexerIds::OP_DIV: case LexerIds::OP_MOD: return 10;
+                default: return 0;
+            }
+        };
+        auto reduce = [&]() {
+            if(values.size() < 2 || ops.empty()) return false;
+            int64_t b = values.back(); values.pop_back(); int64_t a = values.back(); values.pop_back();
+            int64_t r = 0; LexerIds op = ops.back(); ops.pop_back();
+            switch(op) {
+                case LexerIds::OP_ADD: r=a+b; break; case LexerIds::OP_SUB: r=a-b; break;
+                case LexerIds::OP_MUL: r=a*b; break; case LexerIds::OP_DIV: if(!b)return false; r=a/b; break;
+                case LexerIds::OP_MOD: if(!b)return false; r=a%b; break;
+                case LexerIds::OP_BITWISE_AND: r=a&b; break; case LexerIds::OP_BITWISE_OR: r=a|b; break;
+                case LexerIds::OP_BITWISE_XOR: r=a^b; break;
+                case LexerIds::OP_SHIFT_LEFT: if(b<0||b>63)return false; r=a<<b; break;
+                case LexerIds::OP_SHIFT_RIGHT: if(b<0||b>63)return false; r=a>>b; break;
+                case LexerIds::OP_EQUAL: r=a==b; break; case LexerIds::OP_NOT_EQUAL: r=a!=b; break;
+                case LexerIds::OP_LESS: r=a<b; break; case LexerIds::OP_LESS_EQUAL: r=a<=b; break;
+                case LexerIds::OP_GREATER: r=a>b; break; case LexerIds::OP_GREATER_EQUAL: r=a>=b; break;
+                case LexerIds::OP_LOGICAL_AND: r=(a!=0&&b!=0); break; case LexerIds::OP_LOGICAL_OR: r=(a!=0||b!=0); break;
+                default: return false;
+            }
+            values.push_back(r); return true;
+        };
+        for(size_t i=0; i<binary.operands.size(); ++i) {
+            int64_t v=0;
+            if(!Evaluate_Inline_Constant(binary.operands[i].get(), scope, v, depth+1)) return false;
+            values.push_back(v);
+            if(i<binary.ops.size()) {
+                LexerIds op=binary.ops[i]; if(!precedence(op)) return false;
+                while(!ops.empty() && precedence(ops.back())>=precedence(op)) if(!reduce()) return false;
+                ops.push_back(op);
+            }
+        }
+        while(!ops.empty()) if(!reduce()) return false;
+        if(values.size()!=1) return false;
+        value=values.front(); return true;
+    }
+
     namespace
     {
         std::string Type_Key(const nodes::Type& type)
@@ -652,8 +765,39 @@ namespace vysionc
             return class_symbol;
         }
 
-        for(const auto& member : cls.body->members)
+        auto& class_members = cls.body->members;
+        for(std::size_t member_index = 0; member_index < class_members.size(); ++member_index)
         {
+            const auto& member = class_members[member_index];
+            if(member && member->id == vysionc::AstIds::IF_INLINE_DECL)
+            {
+                auto& inline_decl = static_cast<nodes::IfInlineDecl&>(*member);
+                int64_t condition = 0;
+                if(!Evaluate_Inline_Constant(inline_decl.cond.get(), *body, condition))
+                {
+                    __Diagnostics.Report(Severity::Error, DiagnosticKind::NOT_CONSTANT_EXPRESSION,
+                                         &inline_decl, "if inline",
+                                         "A condição de 'if inline' deve ser uma expressão constante suportada.");
+                    class_members.erase(class_members.begin() + member_index);
+                    --member_index;
+                    continue;
+                }
+                inline_decl.selected = condition != 0;
+                inline_decl.resolved = true;
+                if(!inline_decl.selected)
+                {
+                    class_members.erase(class_members.begin() + member_index);
+                    --member_index;
+                    continue;
+                }
+                auto selected_members = std::move(inline_decl.members);
+                auto at = class_members.begin() + member_index;
+                at = class_members.erase(at);
+                class_members.insert(at, std::make_move_iterator(selected_members.begin()),
+                                     std::make_move_iterator(selected_members.end()));
+                --member_index;
+                continue;
+            }
             if(!member || member->id != vysionc::AstIds::CLASS_MEMBER)
             {
                 continue;

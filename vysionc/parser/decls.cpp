@@ -483,6 +483,10 @@ namespace vysionc
     {
         //[static] [ACCESS] MEMBER   (static may also follow the access modifier, inside MEMBER)
         //^
+        if(ParserDecls::IfInlineDecl(T, cursor, endptr))
+        {
+            return true;
+        }
         int pos = cursor;
         // 'static' before the access modifier: static public int g;
         if(ParserStatement::Is(T, pos, LexerIds::STATIC) && ParserStatement::IsAccess(T, pos + 1))

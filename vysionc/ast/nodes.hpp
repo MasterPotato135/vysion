@@ -778,6 +778,8 @@ namespace vysionc
 
             std::unique_ptr<Expr> cond;
             std::vector<std::unique_ptr<node>> members;
+            mutable bool selected = false;
+            mutable bool resolved = false;
         };
 
         struct EndInlineDecl : node

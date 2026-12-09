@@ -373,6 +373,18 @@ namespace vysionc
                         break;
                     }
 
+                    case vysionc::AstIds::CLASS_DECL:
+                    {
+                        // Nested instance classes must be checked too: override, access and bodies.
+                        const auto& nested = static_cast<const nodes::ClassDecl&>(inner);
+                        Symbol* symbol = __Resolver.Symbol_Of(&nested);
+                        if(symbol)
+                        {
+                            Check_Class(*symbol, nested);
+                        }
+                        break;
+                    }
+
                     default:
                         break;
                 }
@@ -2236,6 +2248,19 @@ namespace vysionc
             result.is_rvalue = true;
             return result;
         }
+        // __id() on a class instance: no arguments, returns the runtime type id as ulong.
+        if(callee.intrinsic_method == "__id")
+        {
+            if(!arguments.empty())
+            {
+                Error(DiagnosticKind::INVALID_ARGUMENTS, &call, "__id",
+                      "__id() não recebe argumentos.");
+            }
+            result.type = TypeInfo::Primitive(LexerIds::ULONG);
+            result.is_rvalue = true;
+            return result;
+        }
+
         if(callee.symbols.empty())
         {
             return result;   // callee desconhecido: a causa já foi reportada
@@ -2491,6 +2516,17 @@ namespace vysionc
             }
 
             members = __Resolver.Find_Members(*current.klass, names[i]);
+
+            // Runtime intrinsic __id() as the last segment of a path on a class instance (see Analyze_Member).
+            if(members.empty() && names[i] == "__id" && i + 1 == names.size() && !current.klass->is_static_class &&
+               current.arrays == 0 && current.pointers == 0)
+            {
+                result.type = TypeInfo::Primitive(LexerIds::ULONG);
+                result.intrinsic_method = names[i];
+                result.is_rvalue = true;
+                return result;
+            }
+
             if(members.empty())
             {
                 Error(DiagnosticKind::UNDECLARED_MEMBER, &origin, names[i],
@@ -2557,6 +2593,20 @@ namespace vysionc
         }
 
         std::vector<Symbol*> members = __Resolver.Find_Members(*klass, member.name);
+
+        // __id() is a runtime intrinsic: it reads the type id stored in the object header. A user-declared
+        // member with the same name always wins, so the intrinsic only applies when nothing else matches.
+        const bool is_instance = !(object.symbols.size() == 1 &&
+                                   (object.symbols[0]->Is_Type() || object.symbols[0]->Is_Namespace()));
+        if(members.empty() && member.name == "__id" && is_instance && !klass->is_static_class &&
+           object.type.arrays == 0 && object.type.pointers == 0)
+        {
+            result.type = TypeInfo::Primitive(LexerIds::ULONG);
+            result.intrinsic_method = member.name;
+            result.is_rvalue = true;
+            return result;
+        }
+
         if(members.empty())
         {
             Error(DiagnosticKind::UNDECLARED_MEMBER, &member, member.name,

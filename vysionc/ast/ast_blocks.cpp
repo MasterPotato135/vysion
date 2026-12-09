@@ -64,6 +64,10 @@ namespace vysionc
     std::unique_ptr<nodes::node> Ast_func::Transform_ClassMember()
     {
         int start = __Cursor;
+        if(Check_Token(LexerIds::IF_INLINE))
+        {
+            return Transform_IfInlineDecl();
+        }
         auto member = std::make_unique<nodes::ClassMember>();
         member->id = vysionc::AstIds::CLASS_MEMBER;
 
@@ -122,6 +126,42 @@ namespace vysionc
 
         __Cursor = start;
         return nullptr;
+    }
+
+    std::unique_ptr<nodes::node> Ast_func::Transform_IfInlineDecl()
+    {
+        int start = __Cursor;
+        if(!Match_Token(LexerIds::IF_INLINE) || !Match_Token(LexerIds::LEFT_PAREN))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+
+        auto declaration = std::make_unique<nodes::IfInlineDecl>();
+        declaration->id = vysionc::AstIds::IF_INLINE_DECL;
+        declaration->cond = Node_Cast<nodes::Expr>(Transform_Expression());
+        if(!declaration->cond || !Match_Token(LexerIds::RIGHT_PAREN))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+
+        while(Has_Token() && !Check_Token(LexerIds::ENDINLINE))
+        {
+            auto member = Transform_ClassMember();
+            if(!member)
+            {
+                __Cursor = start;
+                return nullptr;
+            }
+            declaration->members.push_back(std::move(member));
+        }
+        if(!Match_Token(LexerIds::ENDINLINE))
+        {
+            __Cursor = start;
+            return nullptr;
+        }
+        return declaration;
     }
 
     std::unique_ptr<nodes::node> Ast_func::Transform_ConstructorDecl()
@@ -403,6 +443,8 @@ namespace vysionc
     nodes::InterfaceBody::~InterfaceBody() {}
     nodes::ClassMember::ClassMember() {}
     nodes::ClassMember::~ClassMember() {}
+    nodes::IfInlineDecl::IfInlineDecl() {}
+    nodes::IfInlineDecl::~IfInlineDecl() {}
     nodes::ConstructorDecl::ConstructorDecl() {}
     nodes::ConstructorDecl::~ConstructorDecl() {}
     nodes::DestructorDecl::DestructorDecl() {}

@@ -36,6 +36,7 @@ namespace vysionc
         TypeInfo type;
         std::vector<Symbol*> symbols;   // entidades referenciadas (inclui sobrecargas)
         std::string atomic_method;
+        std::string intrinsic_method;   // compiler-provided member, e.g. "__id" on class instances
         bool is_rvalue = false;         // true quando não pode ser alvo de atribuição
     };
 

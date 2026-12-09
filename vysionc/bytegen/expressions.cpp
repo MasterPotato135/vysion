@@ -569,6 +569,28 @@ namespace vysionc
             return parts;
         }
 
+        // True when 'klass' or one of its bases declares a member named 'name'. A user-declared member
+        // shadows the __id() intrinsic, so the intrinsic is only emitted when this returns false.
+        static bool Declares_Member(const Symbol& klass, const std::string& name, std::set<const Symbol*>& visiting)
+        {
+            if (!visiting.insert(&klass).second)
+            {
+                return false;
+            }
+            if (klass.body && !klass.body->Find_Local(name).empty())
+            {
+                return true;
+            }
+            for (const Symbol* base : klass.bases)
+            {
+                if (base != nullptr && Declares_Member(*base, name, visiting))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // Appends the instance fields of 'klass' after the fields of its base classes, so a derived
         // class keeps the offsets of its bases. 'visiting' holds the classes on the current inheritance
         // path and stops cyclic inheritance from recursing forever.
@@ -641,9 +663,13 @@ namespace vysionc
             return true;
         }
 
+        // Every class instance starts with an 8-byte header holding its runtime type id (see Typeid_Of).
+        // Field offsets begin after it, so base and derived classes keep consistent offsets.
+        constexpr uint32_t kInstanceHeaderBytes = 8;
+
         bool Instance_Layout(Context& ctx, const Symbol& klass, std::vector<InstanceField>& fields, uint32_t& size)
         {
-            size = 0;
+            size = kInstanceHeaderBytes;
             fields.clear();
             std::set<const Symbol*> visiting;
             if (!Append_Instance_Fields(ctx, klass, fields, size, visiting))
@@ -756,6 +782,16 @@ namespace vysionc
                 return std::nullopt;
             }
             __Fn.Emit().Emit(opcodes::obj_new, {Operand::Register(*reg), Operand::Immediate(size)});
+
+            // Header: the runtime type id of the allocated class, before any constructor runs.
+            std::optional<Value> class_id = Typeid_Of(type);
+            if (!class_id)
+            {
+                return std::nullopt;
+            }
+            __Fn.Emit().Emit(opcodes::setfield, {Operand::Register(*reg), Operand::Word(0),
+                                                 Operand::Register(class_id->reg)});
+            Release(*class_id);
 
             // The new object carries one owned reference, which is transferred to the local that stores it.
             Value result;
@@ -2053,6 +2089,32 @@ namespace vysionc
             {
                 __Fn.Ctx().Error("encadeamento de chamadas ainda não suportado");
                 return std::nullopt;
+            }
+
+            // obj.__id() on a local or 'this': reads the type id from the object header (offset 0).
+            if (path.size() == 2 && path[1] == "__id" && call->args.empty())
+            {
+                const LocalVariable* receiver_local = __Fn.Locals().Find(path[0]);
+                std::set<const Symbol*> visiting;
+                if (receiver_local != nullptr && Is_Managed_Instance(receiver_local->type) &&
+                    !Declares_Member(*receiver_local->type.klass, "__id", visiting))
+                {
+                    std::optional<Value> receiver = Load_Variable(path[0], expr);
+                    if (!receiver)
+                    {
+                        return std::nullopt;
+                    }
+                    std::optional<Value> id = Acquire_Value(TypeInfo::Primitive(LexerIds::ULONG),
+                                                            Primitive_Layout(LexerIds::ULONG));
+                    if (!id)
+                    {
+                        return std::nullopt;
+                    }
+                    __Fn.Emit().Emit(opcodes::getfield, {Operand::Register(id->reg),
+                                                         Operand::Register(receiver->reg), Operand::Word(0)});
+                    Release(*receiver);
+                    return id;
+                }
             }
             if (__Calls == nullptr)
             {
