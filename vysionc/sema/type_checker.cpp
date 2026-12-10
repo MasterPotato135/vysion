@@ -377,10 +377,42 @@ namespace vysionc
                 TypeInfo inner = From_Type(*type.args[0], aliases);
                 return inner.Is_Integral() ? TypeInfo::Atomic(inner) : TypeInfo::Unknown();
             }
-            const Symbol* type_symbol = __Resolver.Find_Type(type.name->Names, __Resolver.Current());
+            const Symbol* type_symbol = nullptr;
+            if(!type.args.empty())
+            {
+                std::vector<std::string> specialization = type.name->Names;
+                if(type.args.size() == 1 && type.args[0] && !specialization.empty())
+                {
+                    TypeInfo argument = From_Type(*type.args[0], aliases);
+                    if(!argument.is_unknown)
+                    {
+                        specialization.back() += "$" + To_String(argument);
+                        type_symbol = __Resolver.Find_Type(specialization, __Resolver.Current());
+                    }
+                }
+                if(type_symbol == nullptr)
+                {
+                    return TypeInfo::Unknown();
+                }
+            }
+            else
+            {
+                type_symbol = __Resolver.Find_Type(type.name->Names, __Resolver.Current());
+            }
             if(!type_symbol)
             {
                 return TypeInfo::Unknown();
+            }
+            if(type_symbol->kind == vysionc::AstIds::CLASS_DECL ||
+               type_symbol->kind == vysionc::AstIds::STRUCT_DECL ||
+               type_symbol->kind == vysionc::AstIds::SEALED_DECL ||
+               type_symbol->kind == vysionc::AstIds::PARTIAL_DECL)
+            {
+                auto* instance = const_cast<nodes::ClassDecl*>(type_symbol->Class());
+                if(instance && instance->is_template_instance)
+                {
+                    instance->template_used = true;
+                }
             }
             if(type_symbol->kind == vysionc::AstIds::TYPEDEF_DECL)
             {

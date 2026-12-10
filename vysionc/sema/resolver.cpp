@@ -304,6 +304,19 @@ namespace vysionc
     {
         switch(node.id)
         {
+            case vysionc::AstIds::TEMPLATE_DECL:
+            {
+                const auto& declaration = static_cast<const nodes::TemplateDecl&>(node);
+                for(const auto& instance : declaration.instances)
+                {
+                    if(instance)
+                    {
+                        Declare_Top_Level(*instance);
+                    }
+                }
+                break;
+            }
+
             case vysionc::AstIds::VAR_DECL:
                 Declare_Variable(static_cast<const nodes::VarDecl&>(node), Top_Scope());
                 break;
@@ -893,8 +906,10 @@ namespace vysionc
                     member_symbol->type = type;
                     member_symbol->owner = class_symbol;
                     member_symbol->access = class_member.access;
-                    member_symbol->is_static = class_symbol->is_static_class || inner.id == vysionc::AstIds::FIELD_DECL &&
-                                               static_cast<const nodes::FieldDecl&>(inner).is_static;
+                    member_symbol->is_static = class_symbol->is_static_class ||
+                                               ((inner.id == vysionc::AstIds::FIELD_DECL ||
+                                                 inner.id == vysionc::AstIds::PROPERTY_DECL) &&
+                                                static_cast<const nodes::FieldDecl&>(inner).is_static);
                     member_symbol->home = body;
                     Declare(*body, std::move(member_symbol), inner);
                     break;

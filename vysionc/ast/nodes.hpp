@@ -460,6 +460,8 @@ namespace vysionc
             bool is_sealed = false;
             bool is_partial = false;
             bool is_unique = false;
+            mutable bool is_template_instance = false;
+            mutable bool template_used = false;
             // True for classes declared as 'static class': a namespace of static members only.
             bool is_static_class = false;
             // `public` written explicitly before the class: only a public class can hold the Entry Point.
@@ -568,6 +570,8 @@ namespace vysionc
 
             std::vector<std::unique_ptr<item>> params;
             std::unique_ptr<node> decl;
+            mutable std::vector<std::unique_ptr<ClassDecl>> instances;
+            mutable std::string unsupported_reason;
         };
 
         struct ModuleDecl : node
@@ -623,15 +627,6 @@ namespace vysionc
             std::unique_ptr<Block> body;
         };
 
-        struct PropertyDecl : node
-        {
-            PropertyDecl();
-            ~PropertyDecl();
-
-            std::string name = "";
-            std::unique_ptr<Type> type;
-        };
-
         struct FieldDecl : node
         {
             FieldDecl();
@@ -644,6 +639,15 @@ namespace vysionc
             std::string name = "";
             std::unique_ptr<Type> type;
             std::unique_ptr<Expr> init;
+        };
+
+        struct PropertyDecl : FieldDecl
+        {
+            PropertyDecl();
+
+            bool has_getter = true;
+            bool has_setter = true;
+            bool has_custom_accessors = false;
         };
 
         struct StaticClassDecl : node

@@ -149,6 +149,7 @@ namespace vysionc
             case vysionc::AstIds::MODULE_DECL:
             case vysionc::AstIds::TYPEDEF_DECL:
             case vysionc::AstIds::UNIQUE_DECL:
+            case vysionc::AstIds::TEMPLATE_DECL:
                 return true;
 
             case vysionc::AstIds::STATEMENT:

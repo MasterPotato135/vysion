@@ -140,7 +140,14 @@ namespace vysionc
     {
         for(const auto& node : program)
         {
-            if(node)
+            if(node && node->id != vysionc::AstIds::TEMPLATE_DECL)
+            {
+                Check_Top_Level(*node);
+            }
+        }
+        for(const auto& node : program)
+        {
+            if(node && node->id == vysionc::AstIds::TEMPLATE_DECL)
             {
                 Check_Top_Level(*node);
             }
@@ -157,6 +164,24 @@ namespace vysionc
     {
         switch(node.id)
         {
+            case vysionc::AstIds::TEMPLATE_DECL:
+            {
+                const auto& declaration = static_cast<const nodes::TemplateDecl&>(node);
+                if(!declaration.unsupported_reason.empty())
+                {
+                    Error(DiagnosticKind::GENERAL, &node, "template", declaration.unsupported_reason);
+                    break;
+                }
+                for(const auto& instance : declaration.instances)
+                {
+                    if(instance && instance->template_used)
+                    {
+                        Check_Top_Level(*instance);
+                    }
+                }
+                break;
+            }
+
             case vysionc::AstIds::VAR_DECL:
                 Check_Global_Var(static_cast<const nodes::VarDecl&>(node));
                 break;
@@ -541,8 +566,16 @@ namespace vysionc
                     }
 
                     case vysionc::AstIds::PROPERTY_DECL:
-                        Check_Type(static_cast<const nodes::PropertyDecl&>(inner).type.get(), inner);
+                    {
+                        const auto& property = static_cast<const nodes::PropertyDecl&>(inner);
+                        Check_Type(property.type.get(), inner);
+                        if(property.has_custom_accessors || !property.has_getter || !property.has_setter)
+                        {
+                            Error(DiagnosticKind::GENERAL, &inner, property.name,
+                                  "only read/write auto-properties using get; and set; are supported");
+                        }
                         break;
+                    }
 
                     case vysionc::AstIds::STATIC_CLASS_DECL:
                     {
@@ -745,7 +778,7 @@ namespace vysionc
                            type->name->Names[0] == "atomic";
         bool module_type = type->name && type->name->Names.size() == 1 &&
                            type->name->Names[0] == "module_t";
-        if(type->name && !atomic_type && !module_type && !__Resolver.Find_Type(type->name->Names, __Resolver.Current()))
+        if(type->name && !atomic_type && !module_type && __Types.From_Type(*type).is_unknown)
         {
             std::string name = Resolver::Join(type->name->Names);
             Error(DiagnosticKind::UNDECLARED_IDENTIFIER, &origin, name,

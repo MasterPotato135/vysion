@@ -47,7 +47,8 @@ std::optional<Value> Call_Constructor(LabelId label, const nodes::ConstructorDec
             std::optional<Value> Pack_Varargs(const std::vector<const nodes::Expr*>& extras,
                                               const std::vector<TypeInfo>* expected_types = nullptr);
             std::optional<Value> Call_Async_Function(const Symbol& target, const nodes::FuncDecl& declaration,
-                                                     const std::vector<const nodes::Expr*>& args);
+                                                 const std::vector<const nodes::Expr*>& args,
+                                                 const Value* receiver = nullptr);
             std::optional<Value> Call_Generator_Function(const Symbol& target, const nodes::FuncDecl& declaration,
                                                          const std::vector<const nodes::Expr*>& args,
                                                          const Value* receiver = nullptr);

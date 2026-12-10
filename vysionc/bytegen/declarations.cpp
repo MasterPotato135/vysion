@@ -36,6 +36,13 @@ namespace vysionc
                 {
                     ok = false;
                 }
+                else if(const auto* templ = dynamic_cast<const nodes::TemplateDecl*>(declaration.get()))
+                {
+                    for(const auto& instance : templ->instances)
+                    {
+                        if(instance && instance->template_used && !Declare_Static_Fields(*instance, {})) ok = false;
+                    }
+                }
             }
             for (const auto& declaration : program.declarations)
             {
@@ -43,6 +50,13 @@ namespace vysionc
                 if (cls && !Emit_Class(*cls, {}))
                 {
                     ok = false;
+                }
+                else if(const auto* templ = dynamic_cast<const nodes::TemplateDecl*>(declaration.get()))
+                {
+                    for(const auto& instance : templ->instances)
+                    {
+                        if(instance && instance->template_used && !Emit_Class(*instance, {})) ok = false;
+                    }
                 }
             }
             if (!__Context.image.Has_Entry())
@@ -300,7 +314,7 @@ namespace vysionc
                         ok = false;
                     }
                 }
-                // Fields, properties and constructors are not generated yet.
+                // Fields and auto-properties are represented as class storage.
             }
             return ok;
         }

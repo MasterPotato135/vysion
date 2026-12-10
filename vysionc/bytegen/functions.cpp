@@ -261,11 +261,6 @@ namespace vysionc
             const uint32_t shift = has_receiver ? 1 : 0;
             if (has_receiver)
             {
-                if (is_async)
-                {
-                    __Context.Error("métodos async/yield de instância ainda não suportados: " + name);
-                    return false;
-                }
                 TypeLayout self_layout = Pointer_Layout();
                 Reg self_reg = Register_For_Layout(self_layout, Column::Second);
                 if (self_reg == Reg::None)
@@ -281,12 +276,18 @@ namespace vysionc
                     __Context.emitter.Emit(opcodes::generator_arg,
                                            {Operand::Register(self_reg), Operand::Word(0)});
                 }
+                else if(is_async)
+                {
+                    __Context.emitter.Emit(opcodes::async_arg,
+                                           {Operand::Register(self_reg), Operand::Word(0)});
+                }
                 else
                 {
                     __Context.emitter.Emit(opcodes::arg, {Operand::Register(self_reg), Operand::Word(0)});
                 }
                 __Context.emitter.Emit(opcodes::storelocal, {Operand::Word(self_offset), Operand::Register(self_reg)});
                 fn.Locals().Find("this")->is_initialized = true;
+                fn.Locals().Find("this")->owns_instance = is_async || is_yield;
             }
 
             for (size_t i = 0; i < params.size(); ++i)

@@ -700,7 +700,8 @@ namespace vysionc
                     continue;
                 }
                 const auto& wrapper = static_cast<const nodes::ClassMember&>(*outer);
-                if (!wrapper.member || wrapper.member->id != vysionc::AstIds::FIELD_DECL)
+                if (!wrapper.member || (wrapper.member->id != vysionc::AstIds::FIELD_DECL &&
+                                        wrapper.member->id != vysionc::AstIds::PROPERTY_DECL))
                 {
                     continue;
                 }

@@ -116,11 +116,13 @@ namespace vysionc
             auto inner = (this->*rule)();
             if(inner)
             {
-                if(leading_static && inner->id == vysionc::AstIds::FIELD_DECL)
+                if(leading_static && (inner->id == vysionc::AstIds::FIELD_DECL ||
+                                      inner->id == vysionc::AstIds::PROPERTY_DECL))
                 {
                     static_cast<nodes::FieldDecl&>(*inner).is_static = true;
                 }
-                if(leading_volatile && inner->id == vysionc::AstIds::FIELD_DECL)
+                if(leading_volatile && (inner->id == vysionc::AstIds::FIELD_DECL ||
+                                        inner->id == vysionc::AstIds::PROPERTY_DECL))
                 {
                     static_cast<nodes::FieldDecl&>(*inner).is_volatile = true;
                 }
@@ -283,15 +285,33 @@ namespace vysionc
         }
 
         int depth = 0;
+        bool explicit_accessors = false;
+        bool has_getter = false;
+        bool has_setter = false;
         do
         {
             if(Check_Token(LexerIds::LEFT_BRACE))
             {
+                if(depth > 0)
+                {
+                    prop->has_custom_accessors = true;
+                }
                 depth++;
             }
             else if(Check_Token(LexerIds::RIGHT_BRACE))
             {
                 depth--;
+            }
+            else if(depth == 1 && Check_Token(LexerIds::UNKNOWN) &&
+                    (Current_Token().lex == "get" || Current_Token().lex == "set"))
+            {
+                explicit_accessors = true;
+                has_getter = has_getter || Current_Token().lex == "get";
+                has_setter = has_setter || Current_Token().lex == "set";
+            }
+            else if(depth == 1 && !Check_Token(LexerIds::SEMICOLON))
+            {
+                prop->has_custom_accessors = true;
             }
             if(!Has_Token())
             {
@@ -300,6 +320,11 @@ namespace vysionc
             }
             Advance_Token();
         } while(depth > 0);
+        if(explicit_accessors)
+        {
+            prop->has_getter = has_getter;
+            prop->has_setter = has_setter;
+        }
         return prop;
     }
 
@@ -459,7 +484,6 @@ namespace vysionc
     nodes::DestructorDecl::DestructorDecl() {}
     nodes::DestructorDecl::~DestructorDecl() {}
     nodes::PropertyDecl::PropertyDecl() {}
-    nodes::PropertyDecl::~PropertyDecl() {}
     nodes::FieldDecl::FieldDecl() {}
     nodes::FieldDecl::~FieldDecl() {}
     nodes::StaticClassDecl::StaticClassDecl() {}

@@ -90,12 +90,7 @@ namespace vysionc
             }
             if (declaration->is_async)
             {
-                if (is_method)
-                {
-                    ctx.Error("métodos async de instância ainda não suportados: " + target.name);
-                    return std::nullopt;
-                }
-                return Call_Async_Function(target, *declaration, args);
+                return Call_Async_Function(target, *declaration, args, receiver);
             }
 
             // Omitted arguments receive the parameter's default value.
@@ -369,16 +364,12 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                 return std::nullopt;
             }
 
-            std::vector<Value> kept;
-            if(receiver)
-            {
-                kept.push_back(*receiver);
-            }
-            std::vector<Reg> saved = Save_Temporaries(kept);
+            std::vector<Reg> saved = Save_Temporaries({});
             __Fn.Temps().Release_All();
             std::size_t pushed = 0;
             if(receiver)
             {
+                __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(receiver->reg)});
                 __Fn.Emit().Emit(opcodes::push, {Operand::Register(receiver->reg)});
                 ++pushed;
             }
@@ -425,7 +416,8 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
 
         std::optional<Value> CallGen::Call_Async_Function(const Symbol& target,
                                                           const nodes::FuncDecl& declaration,
-                                                          const std::vector<const nodes::Expr*>& args)
+                                                          const std::vector<const nodes::Expr*>& args,
+                                                          const Value* receiver)
         {
             Context& ctx = __Fn.Ctx();
             std::vector<const nodes::Expr*> all = args;
@@ -476,7 +468,7 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                         return std::nullopt;
                     }
                     mut_types.push_back(*type.atomic_value);
-                    mut_indices.push_back(static_cast<uint32_t>(i));
+                    mut_indices.push_back(static_cast<uint32_t>(i) + (receiver ? 1u : 0u));
                     argument_layouts.push_back(Pointer_Layout());
                 }
                 else
@@ -494,6 +486,14 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
 
             std::vector<Reg> saved = Save_Temporaries({});
             __Fn.Temps().Release_All();
+
+            std::size_t pushed = 0;
+            if(receiver)
+            {
+                __Fn.Emit().Emit(opcodes::managed_retain, {Operand::Register(receiver->reg)});
+                __Fn.Emit().Emit(opcodes::push, {Operand::Register(receiver->reg)});
+                ++pushed;
+            }
 
             for (std::size_t i = 0; i < all.size(); ++i)
             {
@@ -532,6 +532,7 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
                 }
                 __Fn.Emit().Emit(opcodes::push, {Operand::Register(value->reg)});
                 __Expr.Release(*value);
+                ++pushed;
             }
 
             TypeInfo promise_type = TypeInfo::Promise(result_type);
@@ -552,13 +553,13 @@ std::optional<Value> CallGen::Call_Generator_Function(const Symbol& target,
             Emitter& emitter = __Fn.Emit();
             emitter.Emit(opcodes::task_create,
                          {Operand::Register(promise->reg), Operand::Label(ctx.Function_Label(target)),
-                          Operand::Word(static_cast<uint32_t>(all.size()))});
+                          Operand::Word(static_cast<uint32_t>(pushed))});
             emitter.Emit(opcodes::task_start, {Operand::Register(promise->reg)});
 
-            if (!all.empty())
+            if (pushed != 0)
             {
                 emitter.Emit(opcodes::stackfree,
-                             {Operand::Word(static_cast<uint32_t>(all.size() * kSlotBytes))});
+                             {Operand::Word(static_cast<uint32_t>(pushed * kSlotBytes))});
             }
             for (auto it = saved.rbegin(); it != saved.rend(); ++it)
             {
