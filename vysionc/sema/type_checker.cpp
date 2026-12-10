@@ -6,6 +6,39 @@ namespace vysionc
 {
     namespace
     {
+        bool Template_Integer_Value(const nodes::Expr& expression, std::string& value)
+        {
+            if(const auto* primary = dynamic_cast<const nodes::PrimaryExpr*>(&expression))
+            {
+                if(const auto* nested = dynamic_cast<const nodes::Expr*>(primary->value.get()))
+                    return Template_Integer_Value(*nested, value);
+            }
+            if(const auto* literal = dynamic_cast<const nodes::ValueExpr*>(&expression))
+            {
+                if(expression.id == vysionc::AstIds::INTEGER_LITERAL)
+                {
+                    value = literal->value;
+                    return !value.empty();
+                }
+            }
+            if(const auto* unary = dynamic_cast<const nodes::UnaryExpr*>(&expression))
+            {
+                if(unary->operand && (unary->op == LexerIds::OP_SUB || unary->op == LexerIds::OP_ADD))
+                {
+                    std::string nested;
+                    if(Template_Integer_Value(*unary->operand, nested))
+                    {
+                        value = unary->op == LexerIds::OP_SUB ? "-" + nested : nested;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    namespace
+    {
         bool Derives(const Symbol& derived, const Symbol& base, std::set<const Symbol*>& visited)
         {
             if(&derived == &base)
@@ -378,15 +411,36 @@ namespace vysionc
                 return inner.Is_Integral() ? TypeInfo::Atomic(inner) : TypeInfo::Unknown();
             }
             const Symbol* type_symbol = nullptr;
-            if(!type.args.empty())
+            if(!type.args.empty() || !type.value_args.empty())
             {
                 std::vector<std::string> specialization = type.name->Names;
-                if(type.args.size() == 1 && type.args[0] && !specialization.empty())
+                std::string type_suffix;
+                bool valid_specialization = false;
+                if(type.args.size() == 1 && type.args[0])
                 {
                     TypeInfo argument = From_Type(*type.args[0], aliases);
                     if(!argument.is_unknown)
                     {
-                        specialization.back() += "$" + To_String(argument);
+                        type_suffix = To_String(argument);
+                        valid_specialization = true;
+                    }
+                }
+                else if(type.args.empty() && !type.value_args.empty())
+                {
+                    type_suffix = "int";
+                    valid_specialization = true;
+                }
+                if(valid_specialization && !specialization.empty() && type.value_args.empty())
+                {
+                    specialization.back() += "$" + type_suffix;
+                    type_symbol = __Resolver.Find_Type(specialization, __Resolver.Current());
+                }
+                else if(valid_specialization && !specialization.empty() && type.value_args.size() == 1)
+                {
+                    std::string value;
+                    if(Template_Integer_Value(*type.value_args.front(), value))
+                    {
+                        specialization.back() += "$" + type_suffix + "$" + value;
                         type_symbol = __Resolver.Find_Type(specialization, __Resolver.Current());
                     }
                 }

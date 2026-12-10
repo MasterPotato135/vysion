@@ -53,6 +53,7 @@ namespace vysionc
             LexerIds base = LexerIds::UNKNOWN;
             std::unique_ptr<namespace_access> name;
             std::vector<std::unique_ptr<Type>> args;
+            std::vector<std::unique_ptr<Expr>> value_args;
             int pointers = 0;
             int references = 0;
             int arrays = 0;
@@ -68,6 +69,7 @@ namespace vysionc
             bool is_mut = false;
             bool is_varg = false;
             bool is_template_type_parameter = false;
+            bool is_template_value_parameter = false;
             std::unique_ptr<Type> default_type;
             std::unique_ptr<Expr> default_value;
         };

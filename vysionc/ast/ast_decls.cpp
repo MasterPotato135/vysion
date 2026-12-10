@@ -82,6 +82,26 @@ namespace vysionc
         var->name = Current_Token().lex;
         Advance_Token();
 
+        if(Match_Token(LexerIds::LEFT_PAREN))
+        {
+            while(!Check_Token(LexerIds::RIGHT_PAREN))
+            {
+                auto value = Transform_Expression();
+                if(!value)
+                {
+                    __Cursor = start;
+                    return nullptr;
+                }
+                var->type->value_args.push_back(Node_Cast<nodes::Expr>(std::move(value)));
+                if(!Match_Token(LexerIds::COMMA)) break;
+            }
+            if(!Match_Token(LexerIds::RIGHT_PAREN))
+            {
+                __Cursor = start;
+                return nullptr;
+            }
+        }
+
         if(Match_Token(LexerIds::OP_ASSIGN))
         {
             var->init = Node_Cast<nodes::Expr>(Transform_Expression());
@@ -570,6 +590,19 @@ namespace vysionc
             else
             {
                 param = Node_Cast<nodes::item>(Transform_Parameter());
+                if(param)
+                {
+                    param->is_template_value_parameter = true;
+                    if(Match_Token(LexerIds::OP_ASSIGN))
+                    {
+                        param->default_value = Node_Cast<nodes::Expr>(Transform_Expression());
+                        if(!param->default_value)
+                        {
+                            __Cursor = start;
+                            return nullptr;
+                        }
+                    }
+                }
             }
             if(!param)
             {

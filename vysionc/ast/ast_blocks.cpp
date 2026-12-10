@@ -343,6 +343,26 @@ namespace vysionc
         field->name = Current_Token().lex;
         Advance_Token();
 
+        if(Match_Token(LexerIds::LEFT_PAREN))
+        {
+            while(!Check_Token(LexerIds::RIGHT_PAREN))
+            {
+                auto value = Transform_Expression();
+                if(!value)
+                {
+                    __Cursor = start;
+                    return nullptr;
+                }
+                field->type->value_args.push_back(Node_Cast<nodes::Expr>(std::move(value)));
+                if(!Match_Token(LexerIds::COMMA)) break;
+            }
+            if(!Match_Token(LexerIds::RIGHT_PAREN))
+            {
+                __Cursor = start;
+                return nullptr;
+            }
+        }
+
         if(Match_Token(LexerIds::OP_ASSIGN))
         {
             field->init = Node_Cast<nodes::Expr>(Transform_Expression());

@@ -1,4 +1,5 @@
 #include <parser/decls.hpp>
+#include <parser/expressions.hpp>
 #include <parser/statement.hpp>
 
 /*
@@ -43,14 +44,19 @@ namespace vysionc
             return false;
         }
 
-        //[=] [EXPR] [;]
-        //    ^
-        if(!ParserStatement::Is(T, name_end + 1, LexerIds::OP_ASSIGN))
+        int pos = name_end + 1;
+        if(ParserStatement::Is(T, pos, LexerIds::LEFT_PAREN))
         {
-            return false;
+            int value_end = -1;
+            if(!ParserExpressions::ParseExprList(*this, T, pos + 1, LexerIds::RIGHT_PAREN, 1, value_end))
+                return false;
+            pos = value_end + 1;
         }
-
-        return ParserStatement::ParseExprStatement(*this, T, name_end + 2, endptr);
+        if(ParserStatement::Is(T, pos, LexerIds::OP_ASSIGN))
+            return ParserStatement::ParseExprStatement(*this, T, pos + 1, endptr);
+        if(!ParserStatement::Is(T, pos, LexerIds::SEMICOLON)) return false;
+        endptr = pos;
+        return true;
     }
 
     bool ParserDecls::FuncDecl(const Tokens& T, int cursor, int& endptr)
@@ -403,7 +409,8 @@ namespace vysionc
         while(true)
         {
             int name_end = -1;
-            if(ParserStatement::ParseTypedName(*this, T, pos, name_end))
+            const bool is_value_parameter = ParserStatement::ParseTypedName(*this, T, pos, name_end);
+            if(is_value_parameter)
             {
                 pos = name_end + 1;
             }
@@ -425,7 +432,11 @@ namespace vysionc
                 else
                 {
                     int default_end = -1;
-                    if(!ParserDecls::ValidTypeFront(T, pos + 1, default_end))
+                    if(is_value_parameter)
+                    {
+                        if(!ParserDecls::Expression(T, pos + 1, default_end)) return false;
+                    }
+                    else if(!ParserDecls::ValidTypeFront(T, pos + 1, default_end))
                     {
                         return false;
                     }
@@ -631,8 +642,17 @@ namespace vysionc
             return false;
         }
 
+        pos = name_end + 1;
+        if(ParserStatement::Is(T, pos, LexerIds::LEFT_PAREN))
+        {
+            int value_end = -1;
+            if(!ParserExpressions::ParseExprList(*this, T, pos + 1, LexerIds::RIGHT_PAREN, 1, value_end))
+                return false;
+            pos = value_end + 1;
+        }
+
         int init_end = -1;
-        if(!ParserStatement::ParseInitializer(*this, T, name_end + 1, init_end))
+        if(!ParserStatement::ParseInitializer(*this, T, pos, init_end))
         {
             return false;
         }

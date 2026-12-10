@@ -133,6 +133,18 @@ namespace vysionc
             {
                 return nullptr;
             }
+            if(Check_Token(LexerIds::LEFT_PAREN))
+            {
+                Advance_Token();
+                while(!Check_Token(LexerIds::RIGHT_PAREN))
+                {
+                    auto value = Transform_Expression();
+                    if(!value) return nullptr;
+                    type->value_args.push_back(Node_Cast<nodes::Expr>(std::move(value)));
+                    if(!Match_Token(LexerIds::COMMA)) break;
+                }
+                if(!Match_Token(LexerIds::RIGHT_PAREN)) return nullptr;
+            }
         }
 
         while(true)
@@ -156,6 +168,8 @@ namespace vysionc
                 break;
             }
         }
+
+        if(!type->value_args.empty()) end = __Cursor - 1;
 
         __Cursor = end + 1;
         return type;

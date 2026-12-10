@@ -79,17 +79,33 @@ namespace vysionc
         }
 
         int base_end = -1;
+        bool named_base = false;
         bool base_ok = ParserDecls::PrimitiveType(T, cursor, base_end) ||
                        ParserDecls::AutoType(T, cursor, base_end) ||
-                       ParserDecls::TupleType(T, cursor, base_end) ||
-                       ParserDecls::TemplateType(T, cursor, base_end) ||
-                       ParserDecls::CustomType(T, cursor, base_end);
+                       ParserDecls::TupleType(T, cursor, base_end);
+        if(!base_ok)
+        {
+            base_ok = ParserDecls::TemplateType(T, cursor, base_end);
+            named_base = base_ok;
+        }
+        if(!base_ok)
+        {
+            base_ok = ParserDecls::CustomType(T, cursor, base_end);
+            named_base = base_ok;
+        }
         if(!base_ok)
         {
             return false;
         }
 
         int pos = base_end + 1;
+        if(named_base && ParserStatement::Is(T, pos, LexerIds::LEFT_PAREN))
+        {
+            int value_end = -1;
+            if(!ParserExpressions::ParseExprList(*this, T, pos + 1, LexerIds::RIGHT_PAREN, 1, value_end))
+                return false;
+            pos = value_end + 1;
+        }
         while(true)
         {
             int suffix_end = -1;
